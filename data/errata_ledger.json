@@ -1,0 +1,187 @@
+{
+  "problem": "PC-013916",
+  "count": 18,
+  "policy_note": "No third-party copyrighted LaTeX sources or arXiv tarballs are redistributed. Each entry records only the public arXiv identifier/version, line locator, concise mathematical defect description, and verified correction.",
+  "errata": [
+    {
+      "id": "E1",
+      "arxiv": "2312.04391v3",
+      "locator": "L271 (Eq. 2.4) vs L470-473 (above Eq. 2.18)",
+      "severity": "moderate",
+      "kind": "coupling_swap",
+      "summary": "G_1 and G_2 are swapped between Eq. (2.4) (G_1 K_+^dag pi_0^2 pi_+ + G_2 K_+^dag pi_+^2 pi_-) and L470-473 (G_1 K_+^dag pi_+^2 pi_- + G_2 K_+^dag pi_0^2 pi_+), whereas Eq. (2.18) (L477-483) matches Eq. (2.4).",
+      "verified_fix": "Restore G_1 (K_+^dag pi_+ pi_0 pi_0) + G_2 (K_+^dag pi_+ pi_+ pi_-) at L470-473.",
+      "probe": "G_1 \\left( K_+^\\dagger \\pi_0 \\pi_0 \\pi_+ + \\text{h.c.}\\right)"
+    },
+    {
+      "id": "E2",
+      "arxiv": "2312.04391v3",
+      "locator": "L734 and L983",
+      "severity": "minor",
+      "kind": "index_typo",
+      "summary": "Both finite-volume Faddeev equations write Z_{J;II'} instead of Z_{J;II''} inside the sum over dummy isospin index I''.",
+      "verified_fix": "Replace Z_{J;II'} with Z_{J;II''} at L734 and L983.",
+      "probe": "Z_{J;II'}(p,k;P) \\tau^{L}_{I''}(P-k)"
+    },
+    {
+      "id": "E3",
+      "arxiv": "2312.04391v3",
+      "locator": "L843 vs L871",
+      "severity": "minor",
+      "kind": "sign_inconsistency",
+      "summary": "tau_I(eps) has leading value -32*pi*M_pi*a_I at L843 (consistent with p cot delta = -1/a_I), while L871 defines tau_bar_I = +32*pi*M_pi*a_I (cancels in quadratic tau_I*tau_J products).",
+      "verified_fix": "Define tau_bar_I = -32*pi*M_pi*a_I at L871.",
+      "probe": "where $\\bar\\tau_I=32\\pi M_\\pi a_I$"
+    },
+    {
+      "id": "E4",
+      "arxiv": "2312.04391v3",
+      "locator": "L1000 vs L1006 and L1018",
+      "severity": "moderate",
+      "kind": "normalization_factor",
+      "summary": "Shell-projected homogeneous equation (L1000) carries 1/G, while normalization eq. (L1006) omits 1/G even though P_{J;II'}(r,s) = d_{P_par} Z^{(Gamma)}_{J;II'}(r,s) (L1018) sums over all g in G.",
+      "verified_fix": "Include factor 1/G on the P_{J;II'} double sum at L1006 (verified against unprojected momentum-grid matrix to 1.11e-12).",
+      "probe": "\\mathbb{P}_{J;II'}(r,s) =\\frac{\\partial}{\\partial P_{\\parallel}}Z_{J;II^{'}}^{\\Gamma}(r,s)"
+    },
+    {
+      "id": "E5",
+      "arxiv": "2312.04391v3",
+      "locator": "L1191",
+      "severity": "moderate",
+      "kind": "sign_error",
+      "summary": "Region-2 cut endpoint formula q_1 = p/2 - (eps(p)/2)*sqrt(1 - 4 M_pi^2/(eps^2(p)-p^2)) carries the minus sign, giving a negative root rather than the positive branch point in (0, p_0).",
+      "verified_fix": "Use q_1 = p/2 + (eps(p)/2)*sqrt(1 - 4 M_pi^2/(eps^2(p)-p^2)) (verified in 80-digit Arb against Eq. 4.1).",
+      "probe": "q_1 & =\\frac{p}{2}-\\frac{\\varepsilon(p)}{2}"
+    },
+    {
+      "id": "E6",
+      "arxiv": "2312.04391v3",
+      "locator": "L1448 and L1453 (fig:Lattice-spectrum1)",
+      "severity": "minor",
+      "kind": "figure_and_caption_typo",
+      "summary": "Panel (d) duplicates fig_spectrum_011_iso1 instead of the tarball's unused fig_spectrum_111_iso1.pdf, and the caption states total isospin J=3 instead of J=1.",
+      "verified_fix": "Use fig_spectrum_111_iso1 in panel (d) and change J=3 to J=1 in the caption.",
+      "probe": "system with the total isospin $J=3$."
+    },
+    {
+      "id": "E7",
+      "arxiv": "2312.04391v3",
+      "locator": "L1592-1595 (Eq. 4.10) vs L1617",
+      "severity": "major",
+      "kind": "normalization_and_permutation_error",
+      "summary": "In |1,1>^(3), prefactor 2/sqrt(15) yields norm^2 = 16 instead of 1 (L1617 uses 1/(2*sqrt(15))), AND -3|pi^0 pi^0 pi^+> + 2|pi^0 pi^+ pi^0> swaps |00+> and |0+0>, destroying orthogonality to |1,1>^(1), |2,1>^(1), |2,1>^(2).",
+      "verified_fix": "Replace with (1/(2*sqrt(15)))*(6|++-> + |+-+> + |-++> + 2|00+> - 3|+00> - 3|0+0>), matching |(pi pi)_2 pi; 1,1> identically.",
+      "probe": "|1,1\\rangle^{(3)}&=  \\frac{2}{\\sqrt{15}}"
+    },
+    {
+      "id": "E8",
+      "arxiv": "2312.04391v3",
+      "locator": "L1736 and L1793 (Appendix A)",
+      "severity": "minor",
+      "kind": "typo",
+      "summary": "L1736 writes tilde{T} = tilde{T} + A^{-1} B instead of T + A^{-1} B; L1793 writes O^dag_{JJ_3}(0) instead of O_{JJ_3}(0).",
+      "verified_fix": "Replace RHS tilde{T} with T at L1736 and drop the dagger on O_{JJ_3}(0) at L1793.",
+      "probe": "\\tilde{T}_{I I_3} = \\tilde{T}_{I I_3} +"
+    },
+    {
+      "id": "E9",
+      "arxiv": "2312.04391v3",
+      "locator": "L1927, L1942, L1949, L1977 (Appendix C)",
+      "severity": "major",
+      "kind": "factor_of_3_error",
+      "summary": "All d != 0 O(L^-3) perturbative energy shifts carry a spurious factor of 1/3: exact second-quantized Fock calculation gives V_exact = 3 V_pub, dE^{J=1}_{d!=0} prefactor 2*pi/(3 m L^3) (not 2*pi/(9 m L^3)), and dE^{J=3}_{d!=0} = 20*pi*a_2/(m L^3) (not 20*pi*a_2/(3 m L^3)). Confirmed numerically against the quantization condition.",
+      "verified_fix": "Multiply Eqs. (C.9), (C.10), and (C.13) by 3; d = 0 Eqs. (C.14)-(C.15) are exact.",
+      "probe": "\\frac{20\\pi}{3 m L^3}\\, a_2"
+    },
+    {
+      "id": "E10",
+      "arxiv": "2101.10246v4",
+      "locator": "L599 (Eq. 2.41) vs L796",
+      "severity": "moderate",
+      "kind": "missing_kinematic_conversion",
+      "summary": "Defines q_{2,k}^{*2} = (E_K(P) - omega_k)^2 - (P - k)^2, which equals m_{12}^2 = 4(q_{2,k}^{*2} + m_pi^2) (as correctly written at L796), missing /4 - m_pi^2.",
+      "verified_fix": "Write q_{2,k}^{*2} = ((E_K(P) - omega_k)^2 - (P - k)^2)/4 - m_pi^2.",
+      "probe": "q_{2,k}^{*2} = (E_K(\\bm P) - \\omega_k)^2 - (\\bm P - \\bm k)^2"
+    },
+    {
+      "id": "E11",
+      "arxiv": "2401.14293v1",
+      "locator": "L1532 (Sec. 3.1.3, non-OPE LO 6-pion amplitude)",
+      "severity": "major",
+      "kind": "missing_offshell_term",
+      "summary": "Prints M_3[pi^0 pi^0 pi^0 -> pi^+ pi^0 pi^-] = 5 M^2 - 3 s'_{13} - t_{12} - t_{22} - t_{32}, which differs from exact LO Weinberg ChPT M^2 - 4 s'_{13} by +(P^2 - M^2) (via P^2 = 5 M^2 + s'_{13} - t_{12} - t_{22} - t_{32}). Substituting the printed formula gives I=3 K_iso = +6/5, K_{iso,1} = -72/5 and I=1 K_SS = +189/5, K_{SS,1} = +12/5, contradicting the paper's own Table tab:LO-results (-18, -36, +57, +24), whereas M^2 - 4 s'_{13} reproduces all entries identically.",
+      "verified_fix": "Replace 5 M^2 - 3 s'_{13} - t_{12} - t_{22} - t_{32} with M^2 - 4 s'_{13} (equivalently subtract P^2 - M^2); exact check on 3 random on-shell 3->3 kinematic points and SymPy O(Delta) table projection.",
+      "probe": "\\cM_3[\\pio\\pio\\pio\\to\\pip\\pio\\pim] &= 5\\Mpi^2 - 3s'_{13} - t_{12}-t_{22}-t_{32}"
+    },
+    {
+      "id": "E12",
+      "arxiv": "2101.10246v4",
+      "locator": "L1095",
+      "severity": "minor",
+      "kind": "imprecise_statement",
+      "summary": "States 'All have been measured except for those for neutral kaon decays to 3pi^0'; in fact K_L -> 3pi^0 is precisely measured (BR ~ 19.5%), and only K_S -> 3pi^0 has an upper bound only (cf. 1107.6001 L3710-3726).",
+      "verified_fix": "Clarify 'except for K_S -> 3pi^0'.",
+      "probe": "except for those for neutral kaon decays to $3\\pi^0$"
+    },
+    {
+      "id": "E13",
+      "arxiv": "2101.10246v4",
+      "locator": "L1466 (Eq. C.10)",
+      "severity": "minor",
+      "kind": "subscript_typo",
+      "summary": "The sixth entry of the charge-1 basis vector duplicates |chi_2>_2^+ instead of |chi_2>_1^+.",
+      "verified_fix": "Change the sixth entry at L1466 to |chi_2>_1^+.",
+      "probe": "\\ket{\\chi_s}_1^+ \\\\[5pt]"
+    },
+    {
+      "id": "E14",
+      "arxiv": "2401.14293v1",
+      "locator": "L1514",
+      "severity": "minor",
+      "kind": "sign_typo",
+      "summary": "Writes 1/(P^2 - M_pi^2) = 1/(M_pi^2 (8 - 9 Delta)) while P^2 = 9 M_pi^2 (1 + Delta) yields 8 + 9 Delta (matching the paper's own series expansion on the right-hand side).",
+      "verified_fix": "Replace (8 - 9\\Delta) with (8 + 9\\Delta).",
+      "probe": "\\frac{1}{ \\Mpi^2 (8  - 9 \\Delta)}"
+    },
+    {
+      "id": "E15",
+      "arxiv": "2401.14293v1",
+      "locator": "L1497-1498",
+      "severity": "minor",
+      "kind": "notation_typo",
+      "summary": "Uses two-pion subscript M_2^{LO} for the four-pion sub-amplitudes pi^0 pi^0 pi^0 -> pi^0 and pi^+ pi^0 pi^- -> pi^0.",
+      "verified_fix": "Replace M_2^{LO} with M^{LO} at L1497-1498.",
+      "probe": "\\Fpi^2\\cM^\\LO_2[\\pio(k_1)\\pio(k_2)\\pio(k_3)\\to\\pio(P)]"
+    },
+    {
+      "id": "E16",
+      "arxiv": "2211.10126v2",
+      "locator": "L1303 and L1325",
+      "severity": "minor",
+      "kind": "typo_and_sign_convention",
+      "summary": "L1325 spells 'finial result'; L1303 writes |<n|J_K^dag(0)|0>|_alpha with absolute-value bars (requires the positive sign convention stated at L1249-1253 when linearly combining multiple frames).",
+      "verified_fix": "Fix spelling to 'final result' and note that relative signs of real matrix elements must be retained.",
+      "probe": "display our finial result"
+    },
+    {
+      "id": "E17",
+      "arxiv": "2312.04391v3",
+      "locator": "L935-952 (Eq. 3.28, X_{c2} and X_{n2})",
+      "severity": "moderate",
+      "kind": "omitted_channel_off_center",
+      "summary": "States g^{(1,2)} = 3 g^{(3,2)} and g^{(2,2)} = sqrt(5) g^{(3,2)} are already substituted, yet omits the J=2 contribution g^{(2,2)} tau_2(p_alpha)(1 + Phi_{2;22}(p_alpha)) from X_{c2} and X_{n2}. While J=2 cancels identically at the Dalitz center (p_1 = p_2 = p_3), omitting it away from threshold (e.g. at the paper's benchmark m_{12}^2 = m_{23}^2 = 5 M_pi^2) leaves spurious tree-level terms (sqrt(15)/6)(2 tau_2(p_3) - tau_2(p_1) - tau_2(p_2)) in X_{n2} and (sqrt(15)/6)(tau_2(p_1) + tau_2(p_2) - 2 tau_2(p_3)) in X_{c2}, violating tree-level matching to Eq. (2.18) (X_{c2}^{tree} = sqrt(15) tau_2(p_3), X_{n2}^{tree} = 0).",
+      "verified_fix": "Either state explicitly that Eq. (3.28) keeps only J=1,3 (valid at the Dalitz center p_1=p_2=p_3), or include the J=2 term (with repulsive c_{2;22} = -1/2, requiring no three-body force H_{2;22}).",
+      "probe": "+\\sqrt{15}\\tau_{2}(p_{3})\\biggl[\\frac{2}{3}+\\frac{3}{5}\\Phi_{1;22}(p_{3})+\\frac{1}{15}\\Phi_{3;22}(p_{3})\\biggr]"
+    },
+    {
+      "id": "E18",
+      "arxiv": "2401.14293v1",
+      "locator": "L2283 (tab:numeric-results, K_{T,3}) vs L1882 (tab:non-OPE)",
+      "severity": "moderate",
+      "kind": "sign_typo_numeric_table",
+      "summary": "Table tab:numeric-results prints non-OPE = -0.064 for K_{T,3}, giving row sum -0.085 - 0.064 - 0.13 = -0.279 against printed NLO = -0.147(6) (and Total = -1.72(7)). Table tab:non-OPE (L1882) gives +(501/50)*kappa = +0.063452 (positive), yielding row sum -0.085 + 0.0635 - 0.1217 = -0.143 (consistent with NLO = -0.147(6)).",
+      "verified_fix": "Change the sign of the non-OPE cell for K_{T,3} at L2283 from -0.064 to +0.063 (or +0.064).",
+      "probe": "-0&147(6)   &   -0&085(6)       &   \\nodot{}    &   -0&064      &   -0&13"
+    }
+  ]
+}

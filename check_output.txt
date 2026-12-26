@@ -1,0 +1,28 @@
+=== PC-013916 DETERMINISTIC VERIFICATION ===
+[1/5] Pure-stdlib errata ledger validation
+ERRATA_LEDGER_VALIDATED=18/18
+[2/5] Verify committed certified data schemas and quantitative invariants
+VALIDATE_ONLY_OK
+[3/5] Check Python bytecode and clean repo hygiene
+PYC_COUNT=0
+[4/5] Optional full C++17 rebuild check (if g++ available)
+CPP_REPLAY_BYTE_IDENTICAL=OK
+[5/5] Run 16 adversarial tamper tests
+REJECTED T01_neutral_R_orthogonality: neutral R orthogonal failed
+REJECTED T02_eq410_norm_sq: eq410 norm^2 != 16
+REJECTED T03_G_recoupling_match: G^[I] match failed
+REJECTED T04_DD_I2_linear_sum_rule: I=2 linear sum rule failed
+REJECTED T05_2401_L1532_nonOPE_erratum: 2401 L1532 erratum check failed
+REJECTED T06_tau_Oeps_sign: tau -2api error too large
+REJECTED T07_twoloop_exchange_coeff: 2-loop coeff mismatch
+REJECTED T08_luscher_madelung_c0: c0 mismatch
+REJECTED T09_LO_ChPT_T0_chi: LO T0^chi mismatch
+REJECTED T10_H_running_residual: H_running resid too large at Lambda=10
+REJECTED T11_contour_mu_invariance: contour mu diff too large
+REJECTED T12_shell_vs_unprojected: shell vs full diff too large
+REJECTED T13_LL_cutoff_spread: LL cutoff spread too large
+REJECTED T14_dalitz_center_ratio: Xc0/Xn0 center ratio != 2
+REJECTED T15_errata_ledger_dropped: errata ledger incomplete
+REJECTED T16_manifest_sha_tamper: SHA-256 mismatch on proof.md
+TAMPER_TESTS_REJECTED=16/16
+=== VERIFY_STATUS=PASS ===
