@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""18 adversarial tamper tests for PC-013916 verification artifacts.
+"""20 adversarial tamper tests for PC-013916 verification artifacts.
 
 Copies repo artifacts into a temporary directory, injects one targeted corruption
 per test, and asserts that the deterministic validator rejects EVERY tampered copy.
@@ -67,9 +67,18 @@ def validate_repo(root):
     # Verify C++ Ewald zeta matches 80-digit Arb benchmark to < 1e-7 across all 7 moving-frame cases
     for idx_z, (cv, av) in enumerate(zip(fad["ewald_zeta_benchmark"]["values"], arb["moving_frame_and_luscher_zeta"]["zeta_benchmark"])):
         assert abs(cv - float(av["Z00_d"])) < 1e-7, f"C++ vs Arb zeta mismatch at case {idx_z}"
-    # 14. C++ Dalitz-center pure-I=1 ratios (|Xc0/Xn0| == 2, |X000_0/Xpm0_0| == 3)
-    assert abs(fad["dalitz_center_checks"]["abs_Xc0_over_Xn0"] - 2.0) < 1e-10, "Xc0/Xn0 center ratio != 2"
-    assert abs(fad["dalitz_center_checks"]["abs_X000_0_over_Xpm0_0"] - 3.0) < 1e-10, "X000/Xpm0 center ratio != 3"
+    # 14. Dalitz-center pure-I=1 ratios (|Xc0/Xn0| == 2, |X000_0/Xpm0_0| == 3) and neutral J=3 (I=3) checks
+    dcc = fad["dalitz_center_checks"]
+    assert abs(dcc["abs_Xc0_over_Xn0"] - 2.0) < 1e-10, "Xc0/Xn0 center ratio != 2"
+    assert abs(dcc["abs_X000_0_over_Xpm0_0"] - 3.0) < 1e-10, "X000/Xpm0 center ratio != 3"
+    assert abs(dcc["neutral_J3_combo_rel_err"]) < 1e-10, "neutral J=3 exact combo (X000_2+3*Xpm0_2) != 15/sqrt(10)"
+    assert abs(dcc["abs_L000_3_over_Lpm0_3_Lam15_5_5"] - 2.0) < 0.05, "neutral J=3 |L000_3/Lpm0_3| at (5,5) != ~2"
+    assert abs(dcc["abs_L000_3_over_Lpm0_3_Lam15_s0"] - 2.0) < 0.05, "neutral J=3 |L000_3/Lpm0_3| at s0 != ~2"
+    for rname, rval in fad["LL_results"].items():
+        l000_3 = complex(*rval["L000_3"])
+        lpm0_3 = complex(*rval["Lpm0_3"])
+        tol = 0.20 if rname == "Lam15_aI_0p7_1p3" else 0.05
+        assert abs(abs(l000_3 / lpm0_3) - 2.0) < tol, f"neutral J=3 |L000_3/Lpm0_3| off in {rname}"
     # 15. Appendix C (E9) large-L (<1% at L=60) and small-a2 relativistic LO (<0.2%) + rest-frame d=000 (<1% at L=30)
     e9 = fad["appendix_C_E9_checks"]
     r_phys_60 = [r for r in e9["J3_d001_physical_a2"] if abs(r["L"] - 60.0) < 1e-9][0]
@@ -124,6 +133,8 @@ def run_tamper_suite():
         ("T16_E9_factor_of_3_ratio", "data/faddeev_ll_results.json", lambda d: d["appendix_C_E9_checks"]["J3_d001_physical_a2"][-1].__setitem__("ratio_dP_to_nr_exact", 0.333)),
         ("T17_errata_ledger_dropped", "data/errata_ledger.json", lambda d: d["errata"].pop()),
         ("T18_manifest_sha_tamper", "proof.md", None),
+        ("T19_neutral_J3_combo_1_over_sqrt5", "data/faddeev_ll_results.json", lambda d: d["dalitz_center_checks"].__setitem__("neutral_J3_combo_rel_err", 0.28)),
+        ("T20_neutral_J3_Lpm0_3_1_over_sqrt5", "data/faddeev_ll_results.json", lambda d: d["LL_results"]["Lam15_baseline"].__setitem__("Lpm0_3", [131.316833709, -8.34354699056])),
     ]
 
     rejected = 0

@@ -1093,7 +1093,7 @@ XMat compute_X_at_dalitz(const PhiSolver& S1, const PhiSolver& S3, double m12_2,
         P100[i] = p1[0]; P102[i] = p1[1]; P120[i] = p1[2]; P122[i] = p1[3];
         P322[i] = p3[0];
     }
-    const double s3 = std::sqrt(3.0), s5 = std::sqrt(5.0), s15 = std::sqrt(15.0);
+    const double s3 = std::sqrt(3.0), s10 = std::sqrt(10.0), s15 = std::sqrt(15.0);
     // Exact Eq. (3.28) of 2312.04391 (verified verbatim against SymPy CG sum in isospin_dalitz_proof.py!):
     cd Xc0 = t0[0] / s3 * (1.0 + P100[0]) + t2[0] / (2.0 * s15) * P120[0]
            + t0[1] / s3 * (1.0 + P100[1]) + t2[1] / (2.0 * s15) * P120[1]
@@ -1108,7 +1108,7 @@ XMat compute_X_at_dalitz(const PhiSolver& S1, const PhiSolver& S3, double m12_2,
            - s3 * t0[2] * P102[2] + std::sqrt(3.0 / 5.0) * t2[2] * (5.0 / 3.0 + P122[2] + (2.0 / 3.0) * P322[2]);
 
     // Neutral K_L -> pi0(p1) pi0(p2) pi0(p3) and pi+(p1) pi-(p2) pi0(p3)
-    // Exact Condon-Shortley CG products (verified: <2,±1;1,∓1|1,0> = ±sqrt(3/10), <2,±1;1,∓1|3,0> = sqrt(2/5)!):
+    // Exact Condon-Shortley CG products (verified in SymPy: <2,±1;1,∓1|1,0> = +sqrt(3/10), <2,±1;1,∓1|3,0> = +1/sqrt(5)):
     // For |000>: each spectator i has:
     //   I=0,J=1: <10;10|00><00;10|10> = -1/sqrt(3)
     //   I=2,J=1: <10;10|20><20;10|10> = -2/sqrt(15)
@@ -1119,17 +1119,18 @@ XMat compute_X_at_dalitz(const PhiSolver& S1, const PhiSolver& S3, double m12_2,
         X000_2 += -s3 * t0[i] * P102[i] + t2[i] * (-(6.0 / s15) * (1.0 + P122[i]) + std::sqrt(2.0 / 5.0) * (1.0 + P322[i]));
     }
     // For |+-0>: p1=pi+, p2=pi-, p3=pi0:
-    //   spectator 0 (pi+, pair pi- pi0): <1,-1;1,0|2,-1>=1/sqrt(2); <2,-1;1,1|1,0>=sqrt(3/10) -> 3/(2 sqrt(15));
-    //                                   <2,-1;1,1|3,0>=sqrt(2/5) -> 1/sqrt(5)
-    //   spectator 1 (pi-, pair pi0 pi+): same by C!
+    //   spectator 0 (pi+, pair pi- pi0): <1,-1;1,0|2,-1>=1/sqrt(2); <2,-1;1,1|1,0>=+sqrt(3/10) -> +3/(2 sqrt(15));
+    //                                   <2,-1;1,1|3,0>=+1/sqrt(5) -> +1/sqrt(10)
+    //   spectator 1 (pi-, pair pi0 pi+): <1,0;1,1|2,1>=1/sqrt(2); <2,1;1,-1|1,0>=+sqrt(3/10) -> +3/(2 sqrt(15));
+    //                                   <2,1;1,-1|3,0>=+1/sqrt(5) -> +1/sqrt(10)
     //   spectator 2 (pi0, pair pi+ pi-): I=0: <1,1;1,-1|0,0><0,0;1,0|1,0> = +1/sqrt(3);
     //                                     I=2: <1,1;1,-1|2,0>=1/sqrt(6); J=1: -sqrt(2/5) -> -1/sqrt(15), J=3: sqrt(3/5) -> 1/sqrt(10)
     cd Xpm0_0 = (3.0 / (2.0 * s15)) * (t2[0] * P120[0] + t2[1] * P120[1])
               + (t0[2] / s3) * (1.0 + P100[2]) - (t2[2] / s15) * P120[2];
-    cd Xpm0_2 = t2[0] * ((9.0 / (2.0 * s15)) * (1.0 + P122[0]) + (1.0 / s5) * (1.0 + P322[0]))
-              + t2[1] * ((9.0 / (2.0 * s15)) * (1.0 + P122[1]) + (1.0 / s5) * (1.0 + P322[1]))
+    cd Xpm0_2 = t2[0] * ((9.0 / (2.0 * s15)) * (1.0 + P122[0]) + (1.0 / s10) * (1.0 + P322[0]))
+              + t2[1] * ((9.0 / (2.0 * s15)) * (1.0 + P122[1]) + (1.0 / s10) * (1.0 + P322[1]))
               + s3 * t0[2] * P102[2]
-              + t2[2] * (-(3.0 / s15) * (1.0 + P122[2]) + (1.0 / std::sqrt(10.0)) * (1.0 + P322[2]));
+              + t2[2] * (-(3.0 / s15) * (1.0 + P122[2]) + (1.0 / s10) * (1.0 + P322[2]));
     return {Xc0, Xc2, Xn0, Xn2, X000_0, X000_2, Xpm0_0, Xpm0_2};
 }
 
@@ -1859,6 +1860,17 @@ int main(int argc, char** argv) {
     XMat X_center = compute_X_at_dalitz(S1_mu10, S3_mu10, s0_dal, s0_dal, a0, a2);
     double ratio_center_c_over_n = std::abs(X_center.Xc0 / X_center.Xn0);
     double ratio_center_000_over_pm0 = std::abs(X_center.X000_0 / X_center.Xpm0_0);
+    // Exact neutral J=3 (I=3) cancellation of J=1 at the Dalitz center:
+    //   X000_2(s0) + 3 Xpm0_2(s0) = (3 sqrt(2/5) + 9/sqrt(10)) tau_2(s0) (1 + Phi_{3;22}(p_s0))
+    //                             = (15 / sqrt(10)) tau_2(s0) (1 + Phi_{3;22}(p_s0)).
+    double p_s0 = spectator_momenta(MK, s0_dal, s0_dal)[0];
+    cd t2_s0 = tau_inf(cd(s0_dal, 0.0), a2);
+    cd P322_s0 = S3_mu10.eval_real(p_s0)[0];
+    cd neutral_J3_combo = (X_center.X000_2 + 3.0 * X_center.Xpm0_2) / (t2_s0 * (1.0 + P322_s0));
+    double neutral_J3_combo_target = 15.0 / std::sqrt(10.0);
+    double neutral_J3_combo_rel_err = std::abs(neutral_J3_combo - neutral_J3_combo_target) / neutral_J3_combo_target;
+    double abs_L000_3_over_Lpm0_3_Lam15_5_5 = std::abs(ll_15.at_5_5.L000_3 / ll_15.at_5_5.Lpm0_3);
+    double abs_L000_3_over_Lpm0_3_Lam15_s0 = std::abs(ll_15.at_s0.L000_3 / ll_15.at_s0.Lpm0_3);
 
     // Write deterministic JSON output
     std::ofstream out(out_path);
@@ -1975,8 +1987,12 @@ int main(int argc, char** argv) {
     out << "    \"s0\": " << s0_dal << ",\n";
     out << "    \"abs_Xc0_over_Xn0\": " << ratio_center_c_over_n << ",\n";
     out << "    \"abs_X000_0_over_Xpm0_0\": " << ratio_center_000_over_pm0 << ",\n";
+    out << "    \"abs_L000_3_over_Lpm0_3_Lam15_5_5\": " << abs_L000_3_over_Lpm0_3_Lam15_5_5 << ",\n";
+    out << "    \"abs_L000_3_over_Lpm0_3_Lam15_s0\": " << abs_L000_3_over_Lpm0_3_Lam15_s0 << ",\n";
+    out << "    \"neutral_J3_combo_rel_err\": " << neutral_J3_combo_rel_err << ",\n";
     out << "    \"Xc0\": " << jc(X_center.Xc0) << ", \"Xn0\": " << jc(X_center.Xn0) << ",\n";
-    out << "    \"X000_0\": " << jc(X_center.X000_0) << ", \"Xpm0_0\": " << jc(X_center.Xpm0_0) << "\n";
+    out << "    \"X000_0\": " << jc(X_center.X000_0) << ", \"Xpm0_0\": " << jc(X_center.Xpm0_0) << ",\n";
+    out << "    \"X000_2\": " << jc(X_center.X000_2) << ", \"Xpm0_2\": " << jc(X_center.Xpm0_2) << "\n";
     out << "  },\n";
     out << "  \"dalitz_grid_Lam15\": [\n";
     for (size_t i = 0; i < dal_pts.size(); ++i) {

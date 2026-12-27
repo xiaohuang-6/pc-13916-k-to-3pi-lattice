@@ -7,7 +7,7 @@ VALIDATE_ONLY_OK
 PYC_COUNT=0
 [4/5] Optional full C++17 rebuild check (if g++ available)
 CPP_REPLAY_BYTE_IDENTICAL=OK
-[5/5] Run 18 adversarial tamper tests
+[5/5] Run 20 adversarial tamper tests
 REJECTED T01_neutral_R_orthogonality: neutral R orthogonal failed
 REJECTED T02_eq410_norm_sq: eq410 norm^2 != 16
 REJECTED T03_G_recoupling_match: G^[I] match failed
@@ -26,5 +26,7 @@ REJECTED T15_dalitz_center_ratio: Xc0/Xn0 center ratio != 2
 REJECTED T16_E9_factor_of_3_ratio: E9 L=60 physical ratio != 1
 REJECTED T17_errata_ledger_dropped: errata ledger incomplete
 REJECTED T18_manifest_sha_tamper: SHA-256 mismatch on proof.md
-TAMPER_TESTS_REJECTED=18/18
+REJECTED T19_neutral_J3_combo_1_over_sqrt5: neutral J=3 exact combo (X000_2+3*Xpm0_2) != 15/sqrt(10)
+REJECTED T20_neutral_J3_Lpm0_3_1_over_sqrt5: neutral J=3 |L000_3/Lpm0_3| off in Lam15_baseline
+TAMPER_TESTS_REJECTED=20/20
 === VERIFY_STATUS=PASS ===
