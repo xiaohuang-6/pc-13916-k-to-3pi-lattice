@@ -19,9 +19,10 @@
 //  5. Finite-volume moving-frame quantization condition det A_J(E, L) = 0, shell
 //     projection verified against full unprojected matrix & pole-residue theorem,
 //     tuned L(E=M_K) for J=1 and J=3 at d=(001), and perturbative O(L^-3) check.
-//  6. Full 2x2 Lellouch-Luscher matrix L = X A^{-1} testing cutoff independence
-//     (Lambda = 15, 20, 25 M_pi), T^chi sensitivity (+/-300%), (a_0, a_2) sensitivity
-//     (+/-30%), and neutral K_L extension.
+//  6. Full 2x2 Lellouch-Luscher matrix L = X A^{-1} with LU-reused residual-verified
+//     root finding (res = ||Av|| < 1e-6, eig_res < 1e-5), cutoff checks (Lambda =
+//     12, 13.5, 15 M_pi), full Fig. 13 (T^chi) and Fig. 14 (a_I) grids at Lambda = 15,
+//     hard-cutoff FV UV-sum (I_fv vs I_cont) check, E17 J=2 check, and neutral K_L.
 //  7. Independent single-species isotropic RFT F_3^iso check (2101.10246 Eq. 2.63).
 //
 // Compile: g++ -O2 -std=c++17 faddeev_ll_solver.cpp -o faddeev_ll_solver
@@ -153,9 +154,63 @@ std::vector<double> solve_real(RMat A, std::vector<double> b) {
     return det * sgn;
 }
 
-// Return smallest-magnitude singular value & right singular vector via inverse iteration on real symmetric A
-// (For quantization condition A is real symmetric when weighted symmetrically, or solve A v = lam_min v via shifted inverse power iteration!)
-std::pair<double, std::vector<double>> null_vector_real(const RMat& A) {
+// Dense real LU factorization reused across inverse-iteration steps (6x faster than repeated solves).
+struct LUReal {
+    int n = 0;
+    std::vector<double> lu;
+    std::vector<int> piv;
+    int det_sign = 1;
+    bool ok = true;
+    explicit LUReal(const RMat& A) : n(A.n), lu(A.a), piv(A.n), det_sign(1), ok(true) {
+        for (int i = 0; i < n; ++i) piv[i] = i;
+        for (int i = 0; i < n; ++i) {
+            int p = i;
+            double best = std::abs(lu[i * n + i]);
+            for (int r = i + 1; r < n; ++r) {
+                double v = std::abs(lu[r * n + i]);
+                if (v > best) { best = v; p = r; }
+            }
+            if (best < 1e-300) { ok = false; det_sign = 0; return; }
+            if (p != i) {
+                for (int c = 0; c < n; ++c) std::swap(lu[i * n + c], lu[p * n + c]);
+                std::swap(piv[i], piv[p]);
+                det_sign = -det_sign;
+            }
+            double diag = lu[i * n + i];
+            if (diag < 0.0) det_sign = -det_sign;
+            double invd = 1.0 / diag;
+            for (int r = i + 1; r < n; ++r) {
+                double f = lu[r * n + i] * invd;
+                lu[r * n + i] = f;
+                for (int c = i + 1; c < n; ++c) lu[r * n + c] -= f * lu[i * n + c];
+            }
+        }
+    }
+    std::vector<double> solve(const std::vector<double>& b) const {
+        std::vector<double> x(n);
+        for (int i = 0; i < n; ++i) x[i] = b[piv[i]];
+        for (int i = 0; i < n; ++i) {
+            double xi = x[i];
+            for (int r = i + 1; r < n; ++r) x[r] -= lu[r * n + i] * xi;
+        }
+        for (int i = n - 1; i >= 0; --i) {
+            double s = x[i];
+            for (int c = i + 1; c < n; ++c) s -= lu[i * n + c] * x[c];
+            x[i] = s / lu[i * n + i];
+        }
+        return x;
+    }
+};
+
+struct NullInfo {
+    double rq = 0.0;
+    double res = 0.0;
+    double eig_res = 0.0;
+    int det_sign = 0;
+    std::vector<double> v;
+};
+
+NullInfo null_vector_lu(const RMat& A, int niter = 10) {
     int n = A.n;
     std::vector<double> v(n, 0.0);
     for (int i = 0; i < n; ++i) v[i] = 1.0 / std::sqrt(double(n)) * (1.0 + 0.13 * std::sin(double(i + 1) * 1.7));
@@ -164,23 +219,37 @@ std::pair<double, std::vector<double>> null_vector_real(const RMat& A) {
     norm = std::sqrt(norm);
     for (double& x : v) x /= norm;
 
-    // 2-step inverse iteration on A^T A or A directly (since A is nearly singular at root)
-    for (int it = 0; it < 6; ++it) {
-        std::vector<double> w = solve_real(A, v);
+    LUReal fac(A);
+    if (!fac.ok) return {0.0, 0.0, 0.0, 0, v};
+    for (int it = 0; it < niter; ++it) {
+        std::vector<double> w = fac.solve(v);
         norm = 0.0;
         for (double x : w) norm += x * x;
         norm = std::sqrt(norm);
-        if (norm == 0.0) break;
+        if (norm == 0.0 || !std::isfinite(norm)) break;
         for (int i = 0; i < n; ++i) v[i] = w[i] / norm;
     }
-    // Compute residual ||A v||
-    double res = 0.0;
+    std::vector<double> Av(n, 0.0);
+    double rq = 0.0, res2 = 0.0;
     for (int i = 0; i < n; ++i) {
         double s = 0.0;
         for (int j = 0; j < n; ++j) s += A(i, j) * v[j];
-        res += s * s;
+        Av[i] = s;
+        rq += v[i] * s;
+        res2 += s * s;
     }
-    return {std::sqrt(res), v};
+    double eres2 = 0.0;
+    for (int i = 0; i < n; ++i) {
+        double d = Av[i] - rq * v[i];
+        eres2 += d * d;
+    }
+    return {rq, std::sqrt(res2), std::sqrt(eres2), fac.det_sign, v};
+}
+
+// Keep helper wrapper used by compute_Phi_n and shell-vs-unprojected check
+std::pair<double, std::vector<double>> null_vector_real(const RMat& A) {
+    auto ni = null_vector_lu(A, 10);
+    return {ni.res, ni.v};
 }
 
 // -------------------- Gauss-Legendre Quadrature --------------------
@@ -1324,133 +1393,226 @@ struct FVSystem {
     }
 };
 
-// Find L in [L_lo, L_hi] where det(A_sym) crosses zero at fixed P_par = MK!
-double find_L_root(std::array<int, 3> d, int J, double MK, double Lambda, double H_val, double a0, double a2, double L_lo, double L_hi, int n_scan = 40) {
-    n_scan = std::min(n_scan, 60);
-    auto min_eval_proxy = [&](double L) {
-        FVSystem fv(d, L, Lambda);
-        RMat A = fv.build_A_sym(J, MK, H_val, a0, a2);
-        auto [res, v] = null_vector_real(A);
-        double rq = 0.0;
-        for (int i = 0; i < A.n; ++i) {
-            double s = 0.0;
-            for (int j = 0; j < A.n; ++j) s += A(i, j) * v[j];
-            rq += v[i] * s;
-        }
-        return std::make_pair(rq, res);
+// Residual-verified root finder for det(A_sym(L)) = 0 at fixed P_par = MK.
+// Rejects fake Rayleigh-quotient zero crossings (equal-magnitude +/- eigenvalues)
+// and pole jumps by requiring ||A v|| < 1e-6 AND ||A v - rq v|| < 1e-5.
+struct RootOut {
+    double L = -1.0;
+    double res = 1e9;
+    double eig_res = 1e9;
+    int nsh = 0;
+};
+
+RootOut find_L_root_verified(std::array<int, 3> d, int J, double MK, double Lam_fv, double H_val,
+                             double a0, double a2, double L_lo, double L_hi, int n_scan,
+                             double H_Lam = -1.0) {
+    double H_eff = (H_Lam > 0.0) ? (H_val * (Lam_fv * Lam_fv) / (H_Lam * H_Lam)) : H_val;
+    auto eval = [&](double L) {
+        FVSystem fv(d, L, Lam_fv);
+        RMat A = fv.build_A_sym(J, MK, H_eff, a0, a2);
+        return std::make_pair(null_vector_lu(A, 10), int(fv.shells.size()));
     };
     double prev_L = L_lo;
-    auto prev = min_eval_proxy(prev_L);
+    auto [prev, pnsh] = eval(prev_L);
     for (int i = 1; i <= n_scan; ++i) {
         double L = L_lo + (L_hi - L_lo) * i / double(n_scan);
-        auto cur = min_eval_proxy(L);
-        if (prev.second < 0.25 && cur.second < 0.25 && prev.first * cur.first <= 0.0 && std::abs(cur.first - prev.first) < 2.0) {
-            double a = prev_L, b = L, fa = prev.first;
-            for (int it = 0; it < 28; ++it) {
+        auto [cur, cnsh] = eval(L);
+        if (prev.rq * cur.rq <= 0.0) {
+            double a = prev_L, b = L, fa = prev.rq;
+            RootOut best;
+            for (int it = 0; it < 38; ++it) {
                 double m = 0.5 * (a + b);
-                auto fm = min_eval_proxy(m);
-                if (std::abs(fm.first) < 1e-10 || (b - a) < 1e-8) return m;
-                if (fa * fm.first <= 0.0) b = m;
-                else { a = m; fa = fm.first; }
+                auto [fm, nshm] = eval(m);
+                if (fm.res < best.res) best = {m, fm.res, fm.eig_res, nshm};
+                if (fm.res < 1e-10 || (b - a) < 1e-9) break;
+                if (fa * fm.rq <= 0.0) b = m;
+                else { a = m; fa = fm.rq; }
             }
-            return 0.5 * (a + b);
+            if (best.res < 1e-6 && best.eig_res < 1e-5) return best;
         }
         prev_L = L;
-        prev = cur;
+        prev = std::move(cur);
+        pnsh = cnsh;
     }
-    return -1.0;
+    return {};
 }
 
-// Compute lowest interacting energy level sqrt(P^2) at fixed L near free threshold E_free!
-double find_E_ground(std::array<int, 3> d, int J, double L, double Lambda, double H_val, double a0, double a2) {
-    double P2 = std::pow(2*PI/L, 2) * double(d[0]*d[0] + d[1]*d[1] + d[2]*d[2]);
+// Residual-verified ground-state energy finder near free threshold P_free.
+struct ERootOut {
+    double P_par = -1.0;
+    double res = 1e9;
+    double eig_res = 1e9;
+    int nsh = 0;
+};
+
+ERootOut find_E_ground_verified(std::array<int, 3> d, int J, double L, double Lambda,
+                                double H_val, double a0, double a2, double span, int n_scan = 120) {
+    double P2 = std::pow(2 * PI / L, 2) * double(d[0]*d[0] + d[1]*d[1] + d[2]*d[2]);
     double E0_lab = 2.0 + std::sqrt(1.0 + P2);
     double P_free = std::sqrt(std::max(0.0, E0_lab * E0_lab - P2));
     FVSystem fv(d, L, Lambda);
-    // Tune E near free threshold using Rayleigh quotient!
-    auto rq = [&](double P_par) {
-        RMat A = fv.build_A_sym(J, P_par, H_val, a0, a2);
-        auto [res, v] = null_vector_real(A);
-        double q = 0.0;
-        for (int i = 0; i < A.n; ++i) {
-            double s = 0.0;
-            for (int j = 0; j < A.n; ++j) s += A(i, j) * v[j];
-            q += v[i] * s;
-        }
-        return std::make_pair(q, res);
+    auto eval = [&](double x) {
+        RMat A = fv.build_A_sym(J, x, H_val, a0, a2);
+        return null_vector_lu(A, 10);
     };
-    double a = P_free - 0.02, b = P_free + 0.02;
-    double step = 0.00025;
-    double prev_x = a;
-    auto prev = rq(a);
-    for (double x = a + step; x <= b; x += step) {
-        auto cur = rq(x);
-        if (prev.second < 0.25 && cur.second < 0.25 && prev.first * cur.first <= 0.0 && std::abs(cur.first - prev.first) < 1.0) {
-            double lo = prev_x, hi = x, flo = prev.first;
-            for (int it = 0; it < 40; ++it) {
+    double a_scan = P_free - span, b_scan = P_free + span;
+    double prev_x = a_scan;
+    auto prev = eval(prev_x);
+    for (int i = 1; i <= n_scan; ++i) {
+        double x = a_scan + (b_scan - a_scan) * i / double(n_scan);
+        auto cur = eval(x);
+        if (prev.rq * cur.rq <= 0.0) {
+            double lo = prev_x, hi = x, flo = prev.rq;
+            ERootOut best;
+            for (int it = 0; it < 44; ++it) {
                 double m = 0.5 * (lo + hi);
-                auto fm = rq(m);
-                if (std::abs(fm.first) < 1e-12 || (hi - lo) < 1e-10) return m;
-                if (flo * fm.first <= 0.0) hi = m;
-                else { lo = m; flo = fm.first; }
+                auto fm = eval(m);
+                if (fm.res < best.res) best = {m, fm.res, fm.eig_res, int(fv.shells.size())};
+                if (fm.res < 1e-12 || (hi - lo) < 1e-12) break;
+                if (flo * fm.rq <= 0.0) hi = m;
+                else { lo = m; flo = fm.rq; }
             }
-            return 0.5 * (lo + hi);
+            if (best.res < 1e-6 && best.eig_res < 1e-5 && std::abs(best.P_par - P_free) > 1e-10) return best;
         }
-        prev_x = x; prev = cur;
+        prev_x = x;
+        prev = std::move(cur);
     }
-    return -1.0;
+    return {};
 }
 
-struct LLResult {
-    double L1, L3;
-    double H100, H322;
-    double A10, A12, A32;
+// Exact relativistic LO pole-matrix energy shift for J=3, d=(0,0,1)
+// (shells n=(0,0,1) and n=(0,0,0), keeping exact relativistic kinematics & Chew-Mandelstam J(s_1)).
+std::pair<double, double> rel_LO_J3_d001(double L, double a2) {
+    double P = 2.0 * PI / L;
+    double wp = std::sqrt(1.0 + P * P);
+    double E0 = 2.0 + wp;
+    double Pp = std::sqrt(E0 * E0 - P * P);
+    double s1 = 2.0 + 2.0 * wp;
+    auto z0_exact = [&](double w_p, double pz, double w_k, double kz, double E) {
+        double Ppar = std::sqrt(E * E - P * P);
+        double vp = (E * w_p - P * pz) / Ppar;
+        double vk = (E * w_k - P * kz) / Ppar;
+        double vpk = vp + vk;
+        double spk2 = (w_p + w_k) * (w_p + w_k) - (pz + kz) * (pz + kz);
+        double w3 = std::sqrt(1.0 + vpk * vpk - spk2);
+        return 1.0 / (2.0 * w3 * (w3 + vp + vk - Ppar));
+    };
+    double h = 1e-8;
+    double R00 = 1.0 / 8.0;
+    double R01 = -1.0 / (2.0 * std::sqrt(wp)) * (h * z0_exact(wp, P, 1.0, 0.0, E0 + h));
+    double R11 = 1.0 / ((1.0 + wp) * (1.0 + wp)) - 0.5 * (h * z0_exact(1.0, 0.0, 1.0, 0.0, E0 + h));
+    double c0 = -1.0 / (32.0 * PI * a2);
+    double c1 = c0 - 0.5 * chew_mandelstam_J_real(s1);
+    double A = R00 * R11 - R01 * R01;
+    double B = c0 * R11 + c1 * R00;
+    double C = c0 * c1;
+    double disc = std::max(0.0, B * B - 4.0 * A * C);
+    double u = 0.0;
+    if (std::abs(A) < 1e-12) {
+        u = -C / B;
+    } else {
+        double u1 = (-B + std::sqrt(disc)) / (2.0 * A);
+        double u2 = (-B - std::sqrt(disc)) / (2.0 * A);
+        u = (u1 > 0.0 && (u2 <= 0.0 || u1 < u2)) ? u1 : u2;
+    }
+    double dE_lab = 1.0 / (u * std::pow(L, 3));
+    double dP_par = (E0 / Pp) * dE_lab;
+    return {dP_par, dE_lab};
+}
+
+double I_cont_uv(double Lam) {
+    return (Lam * std::sqrt(1.0 + Lam * Lam) - std::asinh(Lam)) / (8.0 * PI * PI);
+}
+
+double I_fv_uv(double L, double Lam_fv, std::array<int, 3> d = {0, 0, 1}) {
+    FVSystem fv(d, L, Lam_fv);
+    double s = 0.0;
+    for (const auto& n : fv.all_n) {
+        double k2 = std::pow(2 * PI / L, 2) * double(n[0]*n[0] + n[1]*n[1] + n[2]*n[2]);
+        s += 1.0 / (2.0 * std::sqrt(1.0 + k2) * std::pow(L, 3));
+    }
+    return s;
+}
+
+struct LLPoint {
     cd Lc1, Lc3, Ln1, Ln3;
     cd L000_1, L000_3, Lpm0_1, Lpm0_3;
     XMat X;
 };
 
+struct LLResult {
+    double Lambda, Lam_fv;
+    double L1, L3, res1, res3, eig_res1, eig_res3, sl1, sl3;
+    double dIfv3_rel;
+    double H100, H322;
+    double A10_raw, A12_raw, A32_raw;
+    LLPoint at_5_5;
+    LLPoint at_s0;
+};
+
+LLPoint eval_LL_point(const XMat& X, double A10, double A12, double A32) {
+    // Canonical eigenvector sign choice (overall sign of u_1 and u_3 is arbitrary):
+    // align Re(Lc1) < 0 and Re(Lc3) > 0 to match arXiv:2312.04391v3 Figs. 12-14.
+    if ((X.Xc0 / A10).real() > 0.0) { A10 = -A10; A12 = -A12; }
+    cd invA00 = 1.0 / A10, invA01 = -A12 / (A10 * A32), invA11 = 1.0 / A32;
+    cd Lc1 = X.Xc0 * invA00, Ln1 = X.Xn0 * invA00;
+    cd L000_1 = X.X000_0 * invA00, Lpm0_1 = X.Xpm0_0 * invA00;
+    cd Lc3 = X.Xc0 * invA01 + X.Xc2 * invA11;
+    cd Ln3 = X.Xn0 * invA01 + X.Xn2 * invA11;
+    cd L000_3 = X.X000_0 * invA01 + X.X000_2 * invA11;
+    cd Lpm0_3 = X.Xpm0_0 * invA01 + X.Xpm0_2 * invA11;
+    if (Lc3.real() < 0.0) {
+        Lc3 = -Lc3; Ln3 = -Ln3; L000_3 = -L000_3; Lpm0_3 = -Lpm0_3;
+    }
+    return {Lc1, Lc3, Ln1, Ln3, L000_1, L000_3, Lpm0_1, Lpm0_3, X};
+}
+
 LLResult compute_full_LL(double Lambda, double a0, double a2, double Tp, double T0,
                          double MK, double m12_2, double m23_2,
-                         std::array<int, 3> d_fv = {0, 0, 1}, double mu = 0.1, int n_seg = 48) {
+                         std::array<int, 3> d_fv = {0, 0, 1}, double mu = 0.1, int n_seg = 48,
+                         double L1_lo = 3.35, double L1_hi = 3.85,
+                         double L3_lo = 3.98, double L3_hi = 4.22,
+                         double Lam_fv_override = -1.0) {
+    double Lam_fv = (Lam_fv_override > 0.0) ? Lam_fv_override : Lambda;
     MatchedH mh = match_H_couplings(Lambda, a0, a2, Tp, T0, 1e-4, 96);
     PhiSolver S1(1, MK, Lambda, mh.H100, a0, a2, mu, n_seg, n_seg);
     PhiSolver S3(3, MK, Lambda, mh.H322, a0, a2, mu, n_seg, n_seg);
-    XMat X = compute_X_at_dalitz(S1, S3, m12_2, m23_2, a0, a2);
+    double s0 = (MK * MK + 3.0) / 3.0;
+    XMat X5 = compute_X_at_dalitz(S1, S3, m12_2, m23_2, a0, a2);
+    XMat Xs = compute_X_at_dalitz(S1, S3, s0, s0, a0, a2);
 
-    // Tune L for J=1 and J=3 in frame d_fv (2312.04391 uses d=(0,0,1), reporting L1=3.55, L3=4.09!)
-    double L1 = find_L_root(d_fv, 1, MK, Lambda, mh.H100, a0, a2, 3.35, 3.85, 30);
-    if (L1 < 0) L1 = find_L_root(d_fv, 1, MK, Lambda, mh.H100, a0, a2, 2.8, 4.4, 48);
-    double L3 = find_L_root(d_fv, 3, MK, Lambda, mh.H322, a0, a2, 3.85, 4.35, 36);
-    if (L3 < 0) L3 = find_L_root(d_fv, 3, MK, Lambda, mh.H322, a0, a2, 3.4, 4.7, 52);
-    std::cout << "  compute_full_LL(Lam=" << Lambda << ", a0=" << a0 << ", Tp=" << Tp << "): L1=" << L1 << " L3=" << L3 << std::endl;
-    if (L1 < 0) L1 = 3.55;
-    if (L3 < 0) L3 = 4.09;
+    auto r1 = find_L_root_verified(d_fv, 1, MK, Lam_fv, mh.H100, a0, a2, L1_lo, L1_hi, 30, Lambda);
+    if (r1.L < 0.0) r1 = find_L_root_verified(d_fv, 1, MK, Lam_fv, mh.H100, a0, a2, 3.20, 3.95, 50, Lambda);
+    auto r3 = find_L_root_verified(d_fv, 3, MK, Lam_fv, mh.H322, a0, a2, L3_lo, L3_hi, 24, Lambda);
+    if (r3.L < 0.0) r3 = find_L_root_verified(d_fv, 3, MK, Lam_fv, mh.H322, a0, a2, 3.85, 4.35, 40, Lambda);
+    if (r1.L < 0.0 || r3.L < 0.0) {
+        std::cerr << "ERROR: verified root not found (Lam=" << Lambda << ", Lfv=" << Lam_fv
+                  << ", a0=" << a0 << ", a2=" << a2 << ", Tp=" << Tp << ", T0=" << T0
+                  << "): r1=" << r1.L << " r3=" << r3.L << "\n";
+        std::exit(2);
+    }
 
-    FVSystem fv1(d_fv, L1, Lambda);
-    FVSystem fv3(d_fv, L3, Lambda);
-    auto [Phi1, sl1] = fv1.compute_Phi_n(1, MK, mh.H100, a0, a2);
-    auto [Phi3, sl3] = fv3.compute_Phi_n(3, MK, mh.H322, a0, a2);
-
-    // Eq. (3.38) kinematic factor: sqrt(MK / sqrt(MK^2 + (2 pi d / L)^2))
+    double H1e = mh.H100 * (Lam_fv * Lam_fv) / (Lambda * Lambda);
+    double H3e = mh.H322 * (Lam_fv * Lam_fv) / (Lambda * Lambda);
+    FVSystem fv1(d_fv, r1.L, Lam_fv);
+    FVSystem fv3(d_fv, r3.L, Lam_fv);
+    auto [Phi1, sl1] = fv1.compute_Phi_n(1, MK, H1e, a0, a2);
+    auto [Phi3, sl3] = fv3.compute_Phi_n(3, MK, H3e, a0, a2);
     auto kfac = [&](double L) {
-        double P2 = std::pow(2*PI/L, 2) * double(d_fv[0]*d_fv[0] + d_fv[1]*d_fv[1] + d_fv[2]*d_fv[2]);
+        double P2 = std::pow(2 * PI / L, 2) * double(d_fv[0]*d_fv[0] + d_fv[1]*d_fv[1] + d_fv[2]*d_fv[2]);
         return std::sqrt(MK / std::sqrt(MK * MK + P2));
     };
-    double A10 = kfac(L1) * 1.0 * Phi1[0];
-    double A12 = kfac(L1) * 3.0 * Phi1[1];
-    double A32 = kfac(L3) * 1.0 * Phi3[0];
-    // Inverse of [[A10, A12], [0, A32]] = [[1/A10, -A12/(A10*A32)], [0, 1/A32]]!
-    cd invA00 = 1.0 / A10, invA01 = -A12 / (A10 * A32), invA11 = 1.0 / A32;
-    cd Lc1 = X.Xc0 * invA00;
-    cd Lc3 = X.Xc0 * invA01 + X.Xc2 * invA11;
-    cd Ln1 = X.Xn0 * invA00;
-    cd Ln3 = X.Xn0 * invA01 + X.Xn2 * invA11;
-    cd L000_1 = X.X000_0 * invA00;
-    cd L000_3 = X.X000_0 * invA01 + X.X000_2 * invA11;
-    cd Lpm0_1 = X.Xpm0_0 * invA00;
-    cd Lpm0_3 = X.Xpm0_0 * invA01 + X.Xpm0_2 * invA11;
-    return {L1, L3, mh.H100, mh.H322, A10, A12, A32, Lc1, Lc3, Ln1, Ln3, L000_1, L000_3, Lpm0_1, Lpm0_3, X};
+    double A10 = kfac(r1.L) * 1.0 * Phi1[0];
+    double A12 = kfac(r1.L) * 3.0 * Phi1[1];
+    double A32 = kfac(r3.L) * 1.0 * Phi3[0];
+    double dIfv3 = (I_fv_uv(r3.L, Lam_fv, d_fv) - I_cont_uv(Lambda)) / I_cont_uv(Lambda);
+    std::cout << "  LL(Lam=" << Lambda << ", Lfv=" << Lam_fv << ", a0=" << a0 << ", a2=" << a2
+              << ", Tp=" << Tp << ", T0=" << T0 << "): L1=" << r1.L << "(r=" << r1.res << ") L3=" << r3.L
+              << "(r=" << r3.res << ", dIfv3=" << dIfv3 * 100.0 << "%)" << std::endl;
+    LLPoint p5 = eval_LL_point(X5, A10, A12, A32);
+    LLPoint ps = eval_LL_point(Xs, A10, A12, A32);
+    return {Lambda, Lam_fv, r1.L, r3.L, r1.res, r3.res, r1.eig_res, r3.eig_res, sl1, sl3,
+            dIfv3, mh.H100, mh.H322, A10, A12, A32, p5, ps};
 }
 
 std::string jc(cd z) {
@@ -1466,17 +1628,16 @@ int main(int argc, char** argv) {
     std::cout << std::setprecision(12);
 
     const double MK = 3.54;
-    // IMPORTANT sign convention (2312.04391 Eq. 2.22 & footnote 6):
-    //   p cot(delta_I) = -1/a_I + ...  ==>  a_0 = -0.220 (attractive I=0), a_2 = +0.0444 (repulsive I=2)!
+    // NREFT sign convention (arXiv:2312.04391v3 Eq. 2.22 & footnote 6):
+    //   p cot(delta_I) = -1/a_I + ...  ==>  a_0 = -0.220 (attractive I=0), a_2 = +0.0444 (repulsive I=2).
     const double a0 = -0.220;
     const double a2 = +0.0444;
-    // Physical M_pi / F_pi = 139.57039 / 92.2 = 1.513778...
     const double Fpi = 92.2 / 139.57039;
     const double Tp_chi = 18.0 / std::pow(Fpi, 4);
     const double T0_chi = -9.0 / (8.0 * std::pow(Fpi, 4));
     const double m12_bm = 5.0, m23_bm = 5.0;
 
-    // 1. Ewald Luscher zeta benchmark cross-check against 80-digit Arb!
+    // 1. Ewald Luscher zeta benchmark cross-check against 80-digit Arb
     struct ZCase { std::array<int, 3> d; double gam, q2; };
     std::vector<ZCase> zcases = {
         {{0,0,0}, 1.0, 0.05},
@@ -1492,7 +1653,6 @@ int main(int argc, char** argv) {
         EwaldContext ec(c.d, c.gam, 0.5, 6);
         zeta_vals.push_back(ec.zeta(c.q2));
     }
-    // Internal lambda independence check (lam=0.7 vs lam=1.0)
     double max_zeta_lam_err = 0.0;
     for (size_t i = 0; i < zcases.size(); ++i) {
         EwaldContext ec2(zcases[i].d, zcases[i].gam, 1.0, 8);
@@ -1500,24 +1660,21 @@ int main(int argc, char** argv) {
     }
     std::cout << "Zeta max lam-indep err: " << max_zeta_lam_err << "\n";
 
-    // 2. Matching H_{1;00}, H_{3;22} at Lambda = 15, 20, 25 and scanning Lambda in [8, 30]
+    // 2. H_{1;00}, H_{3;22} running scan
     std::vector<std::pair<double, MatchedH>> lam_scan;
     for (double Lam : {10.0, 12.0, 15.0, 18.0, 20.0, 22.0, 25.0, 28.0, 30.0}) {
         auto mh = match_H_couplings(Lam, a0, a2, Tp_chi, T0_chi, 1e-4, 96);
         lam_scan.push_back({Lam, mh});
-        std::cout << "Lam=" << Lam << " H100=" << mh.H100 << " H322=" << mh.H322
-                  << " resTp=" << mh.resid_Tp << " resT0=" << mh.resid_T0 << "\n";
     }
 
-    // 3. Convergence & contour-mu invariance test of Phi_{J;II'}(p) at Lambda = 15
+    // 3. Convergence & contour-mu invariance at Lambda = 15
     auto mh15 = match_H_couplings(15.0, a0, a2, Tp_chi, T0_chi, 1e-4, 96);
     PhiSolver S1_mu10(1, MK, 15.0, mh15.H100, a0, a2, 0.10, 48, 48);
     PhiSolver S1_mu06(1, MK, 15.0, mh15.H100, a0, a2, 0.06, 48, 48);
     PhiSolver S1_mu14(1, MK, 15.0, mh15.H100, a0, a2, 0.14, 48, 48);
     PhiSolver S1_fine(1, MK, 15.0, mh15.H100, a0, a2, 0.10, 72, 72);
+    PhiSolver S2_mu10(2, MK, 15.0, 0.0, a0, a2, 0.10, 48, 48);
     PhiSolver S3_mu10(3, MK, 15.0, mh15.H322, a0, a2, 0.10, 48, 48);
-    PhiSolver S3_fine(3, MK, 15.0, mh15.H322, a0, a2, 0.10, 72, 72);
-    // Test across all 3 regions: p=0.3 (<p0), p=0.8 (p0<p<pt), p=1.5 (>pt)
     double p0 = S1_mu10.C.p0, pt = S1_mu10.C.pt;
     std::vector<double> test_ps = {0.20, 0.50, 0.5 * (p0 + pt), 1.25, 1.80};
     double max_mu_err = 0.0, max_mesh_err = 0.0;
@@ -1531,11 +1688,9 @@ int main(int argc, char** argv) {
             max_mu_err = std::max(max_mu_err, std::abs(v10[k] - v14[k]));
             max_mesh_err = std::max(max_mesh_err, std::abs(v10[k] - vf[k]));
         }
-        std::cout << "p=" << p << " (p0=" << p0 << ", pt=" << pt << ") Phi100=" << v10[0]
-                  << " |dmu|=" << std::abs(v10[0]-v06[0]) << " |dmesh|=" << std::abs(v10[0]-vf[0]) << "\n";
     }
 
-    // 4. Shell projection vs unprojected full FV matrix exact check at d=(001), L=3.55, J=1 & d=(000), L=6.0, J=3
+    // 4. Shell projection vs unprojected full FV matrix check
     double max_shell_vs_full_err = 0.0;
     {
         FVSystem fv_chk({0, 0, 1}, 3.55, 6.0);
@@ -1543,7 +1698,7 @@ int main(int argc, char** argv) {
         RMat A_fl = fv_chk.build_A_full(1, MK, mh15.H100, a0, a2);
         auto [rs, vs] = null_vector_real(A_sh);
         auto [rf, vf] = null_vector_real(A_fl);
-        // Compute Rayleigh quotient of both
+        (void)rs; (void)rf;
         auto rq = [](const RMat& A, const std::vector<double>& v) {
             double q = 0.0;
             for (int i = 0; i < A.n; ++i) {
@@ -1554,88 +1709,137 @@ int main(int argc, char** argv) {
             return q;
         };
         max_shell_vs_full_err = std::abs(rq(A_sh, vs) - rq(A_fl, vf));
-        std::cout << "Shell vs full A_sym (d=001, L=3.55, Lam=6): rq_sh=" << rq(A_sh, vs)
-                  << " rq_fl=" << rq(A_fl, vf) << " diff=" << max_shell_vs_full_err << "\n";
     }
 
-    // 5. Large-L perturbative O(L^-3) energy shift test vs EXACT Appendix C formula (20 pi a_2 / (m L^3) for J=3, d!=0!)
-    double L_pert = 12.0;
-    double E3_000 = find_E_ground({0, 0, 0}, 3, L_pert, 4.0, mh15.H322, a0, a2);
-    double E3_001 = find_E_ground({0, 0, 1}, 3, L_pert, 4.0, mh15.H322, a0, a2);
-    double P_free_001 = std::sqrt(std::pow(2.0 + std::sqrt(1.0 + std::pow(2*PI/L_pert, 2)), 2) - std::pow(2*PI/L_pert, 2));
-    double dE3_000_num = E3_000 - 3.0;
-    double dE3_000_th = 12.0 * PI * a2 / std::pow(L_pert, 3);
-    double dE3_001_num = E3_001 - P_free_001;
-    double dE3_001_th_exact = 20.0 * PI * a2 / std::pow(L_pert, 3);
-    double dE3_001_th_pub = (20.0 / 3.0) * PI * a2 / std::pow(L_pert, 3);
-    std::cout << "L=12 J=3 d=000: num=" << dE3_000_num << " th(12pi)=" << dE3_000_th << "\n";
-    std::cout << "L=12 J=3 d=001: num=" << dE3_001_num << " th_exact(20pi)=" << dE3_001_th_exact
-              << " th_pub(20pi/3)=" << dE3_001_th_pub << "\n";
+    // 5. E17 quantitative check: omitted J=2 contribution to X_c2, X_n2 at m12^2 = m23^2 = 5
+    cd e17_dXn2 = 0.0;
+    XMat X15_bm = compute_X_at_dalitz(S1_mu10, S3_mu10, m12_bm, m23_bm, a0, a2);
+    {
+        auto ps = spectator_momenta(MK, m12_bm, m23_bm);
+        double m13_2 = MK * MK + 3.0 - m12_bm - m23_bm;
+        std::array<double, 3> sp = {m23_bm, m13_2, m12_bm};
+        for (int i = 0; i < 3; ++i) {
+            cd t2 = tau_inf(cd(sp[i], 0.0), a2);
+            cd p22 = S2_mu10.eval_real(ps[i])[0];
+            double w = (i == 2) ? 2.0 : -1.0;
+            e17_dXn2 += (std::sqrt(15.0) / 6.0) * w * t2 * (1.0 + p22);
+        }
+    }
 
-    // 6. Full 2x2 Lellouch-Luscher matrix: cutoff independence in smooth regime ABOVE critical cutoff Lambda_c ~ 11 M_pi!
-    // Use exact discrete FV shells at Lambda = 12, 13.5, 15 (and infinite-volume X-matrix check at 15, 20, 25)!
-    std::cout << "Starting LL 12/13.5/15..." << std::endl;
-    LLResult ll_12 = compute_full_LL(12.0, a0, a2, Tp_chi, T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48);
-    LLResult ll_135 = compute_full_LL(13.5, a0, a2, Tp_chi, T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48);
-    LLResult ll_15 = compute_full_LL(15.0, a0, a2, Tp_chi, T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48);
-    std::cout << "LL 12/13.5/15 done." << std::endl;
+    // 6. Appendix C (E9) large-L sequence, small-a2 relativistic LO check, d=000 check, and L=12 cutoff-mismatch table
+    struct E9Row {
+        double L, a2_val, lam_cut, dP_num, dE_lab_num, res, th_nr_exact, th_nr_pub, dP_rel, dE_lab_rel;
+    };
+    std::vector<E9Row> e9_d001_phys, e9_d001_small_a2, e9_d001_L12_lc, e9_d000_phys;
+    auto push_e9 = [&](std::vector<E9Row>& vec, std::array<int, 3> d, double L, double lc, double a2v, double H3v) {
+        double P2 = std::pow(2 * PI / L, 2) * double(d[0]*d[0] + d[1]*d[1] + d[2]*d[2]);
+        double E0 = 2.0 + std::sqrt(1.0 + P2);
+        double Pf = std::sqrt(E0 * E0 - P2);
+        bool mv = (d[0] || d[1] || d[2]);
+        double th_ex = (mv ? 20.0 : 12.0) * PI * a2v / std::pow(L, 3);
+        double th_pub = mv ? (th_ex / 3.0) : th_ex;
+        auto er = find_E_ground_verified(d, 3, L, lc, H3v, a0, a2v, 2.5 * th_ex, 120);
+        if (er.P_par < 0.0) {
+            std::cerr << "ERROR: E9 root missing L=" << L << " lc=" << lc << " a2=" << a2v << "\n";
+            std::exit(3);
+        }
+        double dP = er.P_par - Pf;
+        double dE_lab = (Pf / E0) * dP;
+        double dPr = th_ex, dEr = th_ex;
+        if (mv) std::tie(dPr, dEr) = rel_LO_J3_d001(L, a2v);
+        vec.push_back({L, a2v, lc, dP, dE_lab, er.res, th_ex, th_pub, dPr, dEr});
+    };
+    for (double L : {12.0, 16.0, 20.0, 25.0, 30.0, 40.0, 60.0}) {
+        double lc = (L >= 40.0) ? 0.9 : ((L >= 25.0) ? 1.5 : ((L >= 16.0) ? 2.2 : 3.5));
+        push_e9(e9_d001_phys, {0, 0, 1}, L, lc, a2, mh15.H322);
+    }
+    for (double L : {12.0, 20.0, 30.0, 40.0}) {
+        double lc = (L >= 40.0) ? 0.9 : ((L >= 25.0) ? 1.5 : ((L >= 16.0) ? 2.2 : 3.5));
+        push_e9(e9_d001_small_a2, {0, 0, 1}, L, lc, 0.00444, 0.0);
+    }
+    for (double lc : {1.0, 2.0, 3.5, 4.0}) {
+        push_e9(e9_d001_L12_lc, {0, 0, 1}, 12.0, lc, a2, mh15.H322);
+    }
+    for (double L : {12.0, 20.0, 30.0}) {
+        double lc = (L >= 25.0) ? 1.5 : ((L >= 16.0) ? 2.2 : 3.5);
+        push_e9(e9_d000_phys, {0, 0, 0}, L, lc, a2, mh15.H322);
+    }
 
-    // T^chi +/- 300% at Lambda = 12 (cleanly above Lambda_c ~ 11!)
-    LLResult ll_Tm = compute_full_LL(12.0, a0, a2, -2.0 * Tp_chi, -2.0 * T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48);
-    LLResult ll_Tp = compute_full_LL(12.0, a0, a2,  4.0 * Tp_chi,  4.0 * T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48);
+    // 7. Full 2x2 LL runs: cutoff (12, 13.5, 15), full Fig. 13 (Lam=15, all 5 T^chi points),
+    //    full Fig. 14 (Lam=15, all 4 a_I points), Lam=12 T-variation cross-check, and I_fv-matched Lam_fv=15.10 check.
+    std::cout << "Starting verified LL production runs..." << std::endl;
+    LLResult ll_12   = compute_full_LL(12.0, a0, a2, Tp_chi, T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48, 3.48, 3.70, 4.02, 4.16);
+    LLResult ll_135  = compute_full_LL(13.5, a0, a2, Tp_chi, T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48, 3.48, 3.70, 4.02, 4.16);
+    LLResult ll_15   = compute_full_LL(15.0, a0, a2, Tp_chi, T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48, 3.48, 3.70, 4.02, 4.16);
 
-    // (a_0, a_2) +/- 30% at Lambda = 12
-    LLResult ll_am = compute_full_LL(12.0, 0.7 * a0, 0.7 * a2, Tp_chi, T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48);
-    LLResult ll_ap = compute_full_LL(12.0, 1.3 * a0, 1.3 * a2, Tp_chi, T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48);
+    LLResult ll_15_Tmm = compute_full_LL(15.0, a0, a2, -2.0*Tp_chi, -2.0*T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48, 3.48, 3.70, 4.02, 4.16);
+    LLResult ll_15_Tpp = compute_full_LL(15.0, a0, a2,  4.0*Tp_chi,  4.0*T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48, 3.48, 3.70, 4.02, 4.16);
+    LLResult ll_15_Tpm = compute_full_LL(15.0, a0, a2,  4.0*Tp_chi, -2.0*T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48, 3.48, 3.70, 4.02, 4.16);
+    LLResult ll_15_Tmp = compute_full_LL(15.0, a0, a2, -2.0*Tp_chi,  4.0*T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48, 3.48, 3.70, 4.02, 4.16);
 
-    // Also compute infinite-volume X-matrix at Lambda = 15, 20, 25 (fast, 0.15s!)
+    LLResult ll_15_app = compute_full_LL(15.0, 1.3*a0, 1.3*a2, Tp_chi, T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48, 3.35, 3.60, 4.08, 4.20);
+    LLResult ll_15_amp = compute_full_LL(15.0, 0.7*a0, 1.3*a2, Tp_chi, T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48, 3.55, 3.82, 4.08, 4.20);
+    LLResult ll_15_amm = compute_full_LL(15.0, 0.7*a0, 0.7*a2, Tp_chi, T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48, 3.55, 3.82, 4.00, 4.12);
+    LLResult ll_15_apm = compute_full_LL(15.0, 1.3*a0, 0.7*a2, Tp_chi, T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48, 3.30, 3.55, 4.00, 4.12);
+
+    LLResult ll_12_Tmm = compute_full_LL(12.0, a0, a2, -2.0*Tp_chi, -2.0*T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48, 3.48, 3.70, 4.04, 4.16);
+    LLResult ll_12_Tpp = compute_full_LL(12.0, a0, a2,  4.0*Tp_chi,  4.0*T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48, 3.48, 3.70, 4.02, 4.14);
+
+    // Hard-cutoff I_fv-matched check (Lam_fv = 15.10 shifts I_fv to within +0.16%/+0.04% of I_cont(15))
+    LLResult ll_15_ifv_11 = compute_full_LL(15.0, a0, a2, Tp_chi, T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48, 3.48, 3.70, 4.02, 4.16, 15.10);
+    LLResult ll_15_ifv_mm = compute_full_LL(15.0, a0, a2, -2.0*Tp_chi, -2.0*T0_chi, MK, m12_bm, m23_bm, {0,0,1}, 0.10, 48, 3.48, 3.70, 4.02, 4.16, 15.10);
+
+    // Infinite-volume X-matrix check at Lambda = 15, 20, 25
     auto mh20 = match_H_couplings(20.0, a0, a2, Tp_chi, T0_chi, 1e-4, 96);
     auto mh25 = match_H_couplings(25.0, a0, a2, Tp_chi, T0_chi, 1e-4, 96);
     PhiSolver S1_20(1, MK, 20.0, mh20.H100, a0, a2, 0.10, 48, 48);
     PhiSolver S3_20(3, MK, 20.0, mh20.H322, a0, a2, 0.10, 48, 48);
     PhiSolver S1_25(1, MK, 25.0, mh25.H100, a0, a2, 0.10, 48, 48);
     PhiSolver S3_25(3, MK, 25.0, mh25.H322, a0, a2, 0.10, 48, 48);
-    XMat X_15 = ll_15.X;
+    XMat X_15 = ll_15.at_5_5.X;
     XMat X_20 = compute_X_at_dalitz(S1_20, S3_20, m12_bm, m23_bm, a0, a2);
     XMat X_25 = compute_X_at_dalitz(S1_25, S3_25, m12_bm, m23_bm, a0, a2);
 
-    auto rel_spread = [](cd a, cd b, cd c) {
-        double m = std::max({std::abs(a), std::abs(b), std::abs(c), 1e-15});
-        return std::max({std::abs(a - b), std::abs(b - c), std::abs(a - c)}) / m;
+    auto rel_spread_vec = [](const std::vector<cd>& v) {
+        double mx = 1e-15, md = 0.0;
+        for (size_t i = 0; i < v.size(); ++i) {
+            mx = std::max(mx, std::abs(v[i]));
+            for (size_t j = i + 1; j < v.size(); ++j) md = std::max(md, std::abs(v[i] - v[j]));
+        }
+        return md / mx;
     };
     double spread_Lam = std::max({
-        rel_spread(ll_12.Lc1, ll_135.Lc1, ll_15.Lc1),
-        rel_spread(ll_12.Lc3, ll_135.Lc3, ll_15.Lc3),
-        rel_spread(ll_12.Ln1, ll_135.Ln1, ll_15.Ln1),
-        rel_spread(ll_12.Ln3, ll_135.Ln3, ll_15.Ln3),
-    });
-    double spread_T = std::max({
-        rel_spread(ll_12.Lc1, ll_Tm.Lc1, ll_Tp.Lc1),
-        rel_spread(ll_12.Lc3, ll_Tm.Lc3, ll_Tp.Lc3),
-        rel_spread(ll_12.Ln1, ll_Tm.Ln1, ll_Tp.Ln1),
-        rel_spread(ll_12.Ln3, ll_Tm.Ln3, ll_Tp.Ln3),
-    });
-    double spread_a = std::max({
-        rel_spread(ll_12.Lc1, ll_am.Lc1, ll_ap.Lc1),
-        rel_spread(ll_12.Lc3, ll_am.Lc3, ll_ap.Lc3),
-        rel_spread(ll_12.Ln1, ll_am.Ln1, ll_ap.Ln1),
-        rel_spread(ll_12.Ln3, ll_am.Ln3, ll_ap.Ln3),
+        rel_spread_vec({ll_12.at_5_5.Lc1, ll_135.at_5_5.Lc1, ll_15.at_5_5.Lc1}),
+        rel_spread_vec({ll_12.at_5_5.Lc3, ll_135.at_5_5.Lc3, ll_15.at_5_5.Lc3}),
+        rel_spread_vec({ll_12.at_5_5.Ln1, ll_135.at_5_5.Ln1, ll_15.at_5_5.Ln1}),
+        rel_spread_vec({ll_12.at_5_5.Ln3, ll_135.at_5_5.Ln3, ll_15.at_5_5.Ln3}),
     });
     double spread_X_15_20_25 = std::max({
-        rel_spread(X_15.Xc0, X_20.Xc0, X_25.Xc0),
-        rel_spread(X_15.Xc2, X_20.Xc2, X_25.Xc2),
-        rel_spread(X_15.Xn0, X_20.Xn0, X_25.Xn0),
-        rel_spread(X_15.Xn2, X_20.Xn2, X_25.Xn2),
+        rel_spread_vec({X_15.Xc0, X_20.Xc0, X_25.Xc0}),
+        rel_spread_vec({X_15.Xc2, X_20.Xc2, X_25.Xc2}),
+        rel_spread_vec({X_15.Xn0, X_20.Xn0, X_25.Xn0}),
+        rel_spread_vec({X_15.Xn2, X_20.Xn2, X_25.Xn2}),
     });
-    std::cout << "LL15: L1=" << ll_15.L1 << " L3=" << ll_15.L3
-              << " Lc1=" << ll_15.Lc1 << " Lc3=" << ll_15.Lc3
-              << " Ln1=" << ll_15.Ln1 << " Ln3=" << ll_15.Ln3 << "\n";
-    std::cout << "LL spreads: cutoff(12,13.5,15)=" << spread_Lam
-              << " X_cutoff(15,20,25)=" << spread_X_15_20_25
-              << " Tchi(+-300%)=" << spread_T
-              << " aI(+-30%)=" << spread_a << "\n";
+    double spread_T15_J1 = std::max(
+        rel_spread_vec({ll_15.at_5_5.Lc1, ll_15_Tmm.at_5_5.Lc1, ll_15_Tpp.at_5_5.Lc1, ll_15_Tpm.at_5_5.Lc1, ll_15_Tmp.at_5_5.Lc1}),
+        rel_spread_vec({ll_15.at_5_5.Ln1, ll_15_Tmm.at_5_5.Ln1, ll_15_Tpp.at_5_5.Ln1, ll_15_Tpm.at_5_5.Ln1, ll_15_Tmp.at_5_5.Ln1}));
+    double spread_T15_J3 = std::max(
+        rel_spread_vec({ll_15.at_5_5.Lc3, ll_15_Tmm.at_5_5.Lc3, ll_15_Tpp.at_5_5.Lc3, ll_15_Tpm.at_5_5.Lc3, ll_15_Tmp.at_5_5.Lc3}),
+        rel_spread_vec({ll_15.at_5_5.Ln3, ll_15_Tmm.at_5_5.Ln3, ll_15_Tpp.at_5_5.Ln3, ll_15_Tpm.at_5_5.Ln3, ll_15_Tmp.at_5_5.Ln3}));
+    double spread_T12_J1 = std::max(
+        rel_spread_vec({ll_12.at_5_5.Lc1, ll_12_Tmm.at_5_5.Lc1, ll_12_Tpp.at_5_5.Lc1}),
+        rel_spread_vec({ll_12.at_5_5.Ln1, ll_12_Tmm.at_5_5.Ln1, ll_12_Tpp.at_5_5.Ln1}));
+    double spread_T12_J3 = std::max(
+        rel_spread_vec({ll_12.at_5_5.Lc3, ll_12_Tmm.at_5_5.Lc3, ll_12_Tpp.at_5_5.Lc3}),
+        rel_spread_vec({ll_12.at_5_5.Ln3, ll_12_Tmm.at_5_5.Ln3, ll_12_Tpp.at_5_5.Ln3}));
+    double spread_a15_J1 = std::max(
+        rel_spread_vec({ll_15.at_5_5.Lc1, ll_15_app.at_5_5.Lc1, ll_15_amp.at_5_5.Lc1, ll_15_amm.at_5_5.Lc1, ll_15_apm.at_5_5.Lc1}),
+        rel_spread_vec({ll_15.at_5_5.Ln1, ll_15_app.at_5_5.Ln1, ll_15_amp.at_5_5.Ln1, ll_15_amm.at_5_5.Ln1, ll_15_apm.at_5_5.Ln1}));
+    double spread_a15_J3 = std::max(
+        rel_spread_vec({ll_15.at_5_5.Lc3, ll_15_app.at_5_5.Lc3, ll_15_amp.at_5_5.Lc3, ll_15_amm.at_5_5.Lc3, ll_15_apm.at_5_5.Lc3}),
+        rel_spread_vec({ll_15.at_5_5.Ln3, ll_15_app.at_5_5.Ln3, ll_15_amp.at_5_5.Ln3, ll_15_amm.at_5_5.Ln3, ll_15_apm.at_5_5.Ln3}));
 
-    // 7. Physical Dalitz-plot grid (charged K+ and neutral K_L) at Lambda = 15!
+    // 8. Physical Dalitz-plot grid at Lambda = 15 + center ratios
     double s0_dal = (MK * MK + 3.0) / 3.0;
     double s_min = 4.0, s_max = (MK - 1.0) * (MK - 1.0);
     struct DalPt { double m12_2, m23_2, x, y; XMat X; };
@@ -1647,19 +1851,14 @@ int main(int argc, char** argv) {
         double y = m12_2 - s0_dal;
         for (double fx : {-0.6, 0.0, 0.6}) {
             double x = fx * xmax;
-            // m23^2 - m13^2 = x, m23^2 + m13^2 = 3 s0 - m12^2
             double m23_2 = 0.5 * (3.0 * s0_dal - m12_2 + x);
             auto X = compute_X_at_dalitz(S1_mu10, S3_mu10, m12_2, m23_2, a0, a2);
             dal_pts.push_back({m12_2, m23_2, x, y, X});
         }
     }
-    // Also evaluate exact center of Dalitz plot (s1 = s2 = s3 = s0)!
     XMat X_center = compute_X_at_dalitz(S1_mu10, S3_mu10, s0_dal, s0_dal, a0, a2);
-    // Check exact LO ΔI=1/2 ratio at Dalitz center (Xc0 / Xn0 == -2.0, X000_0 / Xpm0_0 == -3.0!)
     double ratio_center_c_over_n = std::abs(X_center.Xc0 / X_center.Xn0);
     double ratio_center_000_over_pm0 = std::abs(X_center.X000_0 / X_center.Xpm0_0);
-    std::cout << "Center ratios (pure I=1 g10): |Xc0/Xn0|=" << ratio_center_c_over_n
-              << " |X000_0/Xpm0_0|=" << ratio_center_000_over_pm0 << "\n";
 
     // Write deterministic JSON output
     std::ofstream out(out_path);
@@ -1675,6 +1874,7 @@ int main(int argc, char** argv) {
     out << "    \"T0_chi\": " << T0_chi << ",\n";
     out << "    \"m12_2_benchmark\": " << m12_bm << ",\n";
     out << "    \"m23_2_benchmark\": " << m23_bm << ",\n";
+    out << "    \"s0_dalitz_center\": " << s0_dal << ",\n";
     out << "    \"p0\": " << p0 << ",\n";
     out << "    \"pt\": " << pt << "\n";
     out << "  },\n";
@@ -1696,41 +1896,80 @@ int main(int argc, char** argv) {
     out << "    \"max_mesh_diff_48_vs_72\": " << max_mesh_err << ",\n";
     out << "    \"shell_vs_unprojected_rq_diff\": " << max_shell_vs_full_err << "\n";
     out << "  },\n";
-    out << "  \"appendix_C_large_L_test\": {\n";
-    out << "    \"L\": " << L_pert << ",\n";
-    out << "    \"J3_d000_num\": " << dE3_000_num << ",\n";
-    out << "    \"J3_d000_exact_12pi\": " << dE3_000_th << ",\n";
-    out << "    \"J3_d001_num\": " << dE3_001_num << ",\n";
-    out << "    \"J3_d001_exact_20pi\": " << dE3_001_th_exact << ",\n";
-    out << "    \"J3_d001_published_20pi_over_3\": " << dE3_001_th_pub << "\n";
+    out << "  \"e17_J2_off_center_check\": {\n";
+    out << "    \"m12_2\": " << m12_bm << ", \"m23_2\": " << m23_bm << ",\n";
+    out << "    \"delta_Xn2\": " << jc(e17_dXn2) << ",\n";
+    out << "    \"delta_Xc2\": " << jc(-e17_dXn2) << ",\n";
+    out << "    \"rel_to_Xn2\": " << std::abs(e17_dXn2) / std::abs(X15_bm.Xn2) << ",\n";
+    out << "    \"rel_to_Xc2\": " << std::abs(e17_dXn2) / std::abs(X15_bm.Xc2) << "\n";
+    out << "  },\n";
+    auto dump_e9_arr = [&](const char* key, const std::vector<E9Row>& rows, bool comma) {
+        out << "    \"" << key << "\": [\n";
+        for (size_t i = 0; i < rows.size(); ++i) {
+            const auto& r = rows[i];
+            out << "      {\"L\": " << r.L << ", \"a2\": " << r.a2_val << ", \"lam_cut\": " << r.lam_cut
+                << ", \"dP_num\": " << r.dP_num << ", \"dE_lab_num\": " << r.dE_lab_num
+                << ", \"res\": " << r.res << ", \"th_nr_exact\": " << r.th_nr_exact
+                << ", \"th_nr_pub\": " << r.th_nr_pub << ", \"dP_rel_LO\": " << r.dP_rel
+                << ", \"dE_lab_rel_LO\": " << r.dE_lab_rel
+                << ", \"ratio_dP_to_nr_exact\": " << (r.dP_num / r.th_nr_exact)
+                << ", \"ratio_dP_to_rel_LO\": " << (r.dP_num / r.dP_rel)
+                << "}" << (i + 1 < rows.size() ? "," : "") << "\n";
+        }
+        out << "    ]" << (comma ? "," : "") << "\n";
+    };
+    out << "  \"appendix_C_E9_checks\": {\n";
+    dump_e9_arr("J3_d001_physical_a2", e9_d001_phys, true);
+    dump_e9_arr("J3_d001_small_a2_rel_test", e9_d001_small_a2, true);
+    dump_e9_arr("J3_d001_L12_cutoff_mismatch", e9_d001_L12_lc, true);
+    dump_e9_arr("J3_d000_physical_a2", e9_d000_phys, false);
     out << "  },\n";
     auto dump_ll = [&](const char* name, const LLResult& r, bool comma) {
         out << "    \"" << name << "\": {\n";
-        out << "      \"L1\": " << r.L1 << ", \"L3\": " << r.L3 << ",\n";
+        out << "      \"Lambda\": " << r.Lambda << ", \"Lam_fv\": " << r.Lam_fv
+            << ", \"dIfv3_rel\": " << r.dIfv3_rel << ",\n";
+        out << "      \"L1\": " << r.L1 << ", \"L3\": " << r.L3
+            << ", \"res1\": " << r.res1 << ", \"res3\": " << r.res3
+            << ", \"eig_res1\": " << r.eig_res1 << ", \"eig_res3\": " << r.eig_res3
+            << ", \"sl1\": " << r.sl1 << ", \"sl3\": " << r.sl3 << ",\n";
         out << "      \"H100\": " << r.H100 << ", \"H322\": " << r.H322 << ",\n";
-        out << "      \"A10\": " << r.A10 << ", \"A12\": " << r.A12 << ", \"A32\": " << r.A32 << ",\n";
-        out << "      \"Lc1\": " << jc(r.Lc1) << ", \"Lc3\": " << jc(r.Lc3) << ",\n";
-        out << "      \"Ln1\": " << jc(r.Ln1) << ", \"Ln3\": " << jc(r.Ln3) << ",\n";
-        out << "      \"L000_1\": " << jc(r.L000_1) << ", \"L000_3\": " << jc(r.L000_3) << ",\n";
-        out << "      \"Lpm0_1\": " << jc(r.Lpm0_1) << ", \"Lpm0_3\": " << jc(r.Lpm0_3) << ",\n";
-        out << "      \"Xc0\": " << jc(r.X.Xc0) << ", \"Xc2\": " << jc(r.X.Xc2) << ",\n";
-        out << "      \"Xn0\": " << jc(r.X.Xn0) << ", \"Xn2\": " << jc(r.X.Xn2) << "\n";
+        out << "      \"A10_raw\": " << r.A10_raw << ", \"A12_raw\": " << r.A12_raw << ", \"A32_raw\": " << r.A32_raw << ",\n";
+        out << "      \"Lc1\": " << jc(r.at_5_5.Lc1) << ", \"Lc3\": " << jc(r.at_5_5.Lc3) << ",\n";
+        out << "      \"Ln1\": " << jc(r.at_5_5.Ln1) << ", \"Ln3\": " << jc(r.at_5_5.Ln3) << ",\n";
+        out << "      \"L000_1\": " << jc(r.at_5_5.L000_1) << ", \"L000_3\": " << jc(r.at_5_5.L000_3) << ",\n";
+        out << "      \"Lpm0_1\": " << jc(r.at_5_5.Lpm0_1) << ", \"Lpm0_3\": " << jc(r.at_5_5.Lpm0_3) << ",\n";
+        out << "      \"Xc0\": " << jc(r.at_5_5.X.Xc0) << ", \"Xc2\": " << jc(r.at_5_5.X.Xc2) << ",\n";
+        out << "      \"Xn0\": " << jc(r.at_5_5.X.Xn0) << ", \"Xn2\": " << jc(r.at_5_5.X.Xn2) << ",\n";
+        out << "      \"at_s0\": {\"Lc1\": " << jc(r.at_s0.Lc1) << ", \"Lc3\": " << jc(r.at_s0.Lc3)
+            << ", \"Ln1\": " << jc(r.at_s0.Ln1) << ", \"Ln3\": " << jc(r.at_s0.Ln3) << "}\n";
         out << "    }" << (comma ? "," : "") << "\n";
     };
     out << "  \"LL_results\": {\n";
     dump_ll("Lam12_baseline", ll_12, true);
     dump_ll("Lam13p5_baseline", ll_135, true);
     dump_ll("Lam15_baseline", ll_15, true);
-    dump_ll("Lam12_Tchi_minus300pct", ll_Tm, true);
-    dump_ll("Lam12_Tchi_plus300pct", ll_Tp, true);
-    dump_ll("Lam12_aI_minus30pct", ll_am, true);
-    dump_ll("Lam12_aI_plus30pct", ll_ap, false);
+    dump_ll("Lam15_Tchi_m2_m2", ll_15_Tmm, true);
+    dump_ll("Lam15_Tchi_p4_p4", ll_15_Tpp, true);
+    dump_ll("Lam15_Tchi_p4_m2", ll_15_Tpm, true);
+    dump_ll("Lam15_Tchi_m2_p4", ll_15_Tmp, true);
+    dump_ll("Lam15_aI_1p3_1p3", ll_15_app, true);
+    dump_ll("Lam15_aI_0p7_1p3", ll_15_amp, true);
+    dump_ll("Lam15_aI_0p7_0p7", ll_15_amm, true);
+    dump_ll("Lam15_aI_1p3_0p7", ll_15_apm, true);
+    dump_ll("Lam12_Tchi_m2_m2", ll_12_Tmm, true);
+    dump_ll("Lam12_Tchi_p4_p4", ll_12_Tpp, true);
+    dump_ll("Lam15_Ifv_matched_1_1", ll_15_ifv_11, true);
+    dump_ll("Lam15_Ifv_matched_m2_m2", ll_15_ifv_mm, false);
     out << "  },\n";
     out << "  \"LL_sensitivity_max_rel_spread\": {\n";
     out << "    \"cutoff_12_13p5_15\": " << spread_Lam << ",\n";
     out << "    \"X_cutoff_15_20_25\": " << spread_X_15_20_25 << ",\n";
-    out << "    \"Tchi_pm300pct\": " << spread_T << ",\n";
-    out << "    \"aI_pm30pct\": " << spread_a << "\n";
+    out << "    \"Tchi_Lam15_5pt_J1\": " << spread_T15_J1 << ",\n";
+    out << "    \"Tchi_Lam15_5pt_J3\": " << spread_T15_J3 << ",\n";
+    out << "    \"Tchi_Lam12_3pt_J1\": " << spread_T12_J1 << ",\n";
+    out << "    \"Tchi_Lam12_3pt_J3\": " << spread_T12_J3 << ",\n";
+    out << "    \"aI_Lam15_5pt_J1\": " << spread_a15_J1 << ",\n";
+    out << "    \"aI_Lam15_5pt_J3\": " << spread_a15_J3 << "\n";
     out << "  },\n";
     out << "  \"dalitz_center_checks\": {\n";
     out << "    \"s0\": " << s0_dal << ",\n";

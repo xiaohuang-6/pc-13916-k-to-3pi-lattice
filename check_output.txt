@@ -7,7 +7,7 @@ VALIDATE_ONLY_OK
 PYC_COUNT=0
 [4/5] Optional full C++17 rebuild check (if g++ available)
 CPP_REPLAY_BYTE_IDENTICAL=OK
-[5/5] Run 16 adversarial tamper tests
+[5/5] Run 18 adversarial tamper tests
 REJECTED T01_neutral_R_orthogonality: neutral R orthogonal failed
 REJECTED T02_eq410_norm_sq: eq410 norm^2 != 16
 REJECTED T03_G_recoupling_match: G^[I] match failed
@@ -21,8 +21,10 @@ REJECTED T10_H_running_residual: H_running resid too large at Lambda=10
 REJECTED T11_contour_mu_invariance: contour mu diff too large
 REJECTED T12_shell_vs_unprojected: shell vs full diff too large
 REJECTED T13_LL_cutoff_spread: LL cutoff spread too large
-REJECTED T14_dalitz_center_ratio: Xc0/Xn0 center ratio != 2
-REJECTED T15_errata_ledger_dropped: errata ledger incomplete
-REJECTED T16_manifest_sha_tamper: SHA-256 mismatch on proof.md
-TAMPER_TESTS_REJECTED=16/16
+REJECTED T14_LL_spurious_root_residual: root residual too large in Lam15_Tchi_p4_p4
+REJECTED T15_dalitz_center_ratio: Xc0/Xn0 center ratio != 2
+REJECTED T16_E9_factor_of_3_ratio: E9 L=60 physical ratio != 1
+REJECTED T17_errata_ledger_dropped: errata ledger incomplete
+REJECTED T18_manifest_sha_tamper: SHA-256 mismatch on proof.md
+TAMPER_TESTS_REJECTED=18/18
 === VERIFY_STATUS=PASS ===

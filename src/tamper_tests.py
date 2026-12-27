@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""16 adversarial tamper tests for PC-013916 verification artifacts.
+"""18 adversarial tamper tests for PC-013916 verification artifacts.
 
 Copies repo artifacts into a temporary directory, injects one targeted corruption
 per test, and asserts that the deterministic validator rejects EVERY tampered copy.
 Uses Python stdlib only so it runs deterministically in <0.5s anywhere.
 """
-import copy
 import hashlib
 import json
 import os
@@ -53,24 +52,38 @@ def validate_repo(root):
     # 10. C++ Faddeev matching residuals
     for row in fad["H_running"]:
         assert row["resid_Tp"] < 1e-8 and row["resid_T0"] < 1e-8, f"H_running resid too large at Lambda={row['Lambda']}"
-    # 11. C++ contour-mu invariance (region 1 & 3 < 1e-4, region 2 < 5e-3)
+    # 11. C++ contour-mu invariance
     assert fad["convergence"]["max_contour_mu_diff_06_10_14"] < 5e-3, "contour mu diff too large"
     # 12. C++ shell vs unprojected matrix
     assert fad["convergence"]["shell_vs_unprojected_rq_diff"] < 1e-10, "shell vs full diff too large"
-    # 13. C++ LL cutoff independence (12, 13.5, 15) and exact neutral-charged I=1 identity L_{n1} = -L_{+-0,1}
+    # 13. C++ LL cutoff independence (12, 13.5, 15), exact root residuals on ALL runs, and neutral-charged I=1 identity
     assert fad["LL_sensitivity_max_rel_spread"]["cutoff_12_13p5_15"] < 0.08, "LL cutoff spread too large"
+    for rname, rval in fad["LL_results"].items():
+        assert rval["res1"] < 1e-6 and rval["res3"] < 1e-6, f"root residual too large in {rname}"
+        assert rval["eig_res1"] < 1e-5 and rval["eig_res3"] < 1e-5, f"eigenvector residual too large in {rname}"
     ln1 = complex(*fad["LL_results"]["Lam15_baseline"]["Ln1"])
     lpm0 = complex(*fad["LL_results"]["Lam15_baseline"]["Lpm0_1"])
     assert abs(ln1 + lpm0) < 1e-10, "L_n1 + L_pm0_1 != 0"
-    # Verify C++ Ewald zeta matches 80-digit Arb benchmark to < 1e-7 across all 7 moving-frame cases!
+    # Verify C++ Ewald zeta matches 80-digit Arb benchmark to < 1e-7 across all 7 moving-frame cases
     for idx_z, (cv, av) in enumerate(zip(fad["ewald_zeta_benchmark"]["values"], arb["moving_frame_and_luscher_zeta"]["zeta_benchmark"])):
         assert abs(cv - float(av["Z00_d"])) < 1e-7, f"C++ vs Arb zeta mismatch at case {idx_z}"
     # 14. C++ Dalitz-center pure-I=1 ratios (|Xc0/Xn0| == 2, |X000_0/Xpm0_0| == 3)
     assert abs(fad["dalitz_center_checks"]["abs_Xc0_over_Xn0"] - 2.0) < 1e-10, "Xc0/Xn0 center ratio != 2"
     assert abs(fad["dalitz_center_checks"]["abs_X000_0_over_Xpm0_0"] - 3.0) < 1e-10, "X000/Xpm0 center ratio != 3"
-    # 15. Errata ledger completeness
+    # 15. Appendix C (E9) large-L (<1% at L=60) and small-a2 relativistic LO (<0.2%) + rest-frame d=000 (<1% at L=30)
+    e9 = fad["appendix_C_E9_checks"]
+    r_phys_60 = [r for r in e9["J3_d001_physical_a2"] if abs(r["L"] - 60.0) < 1e-9][0]
+    assert abs(r_phys_60["ratio_dP_to_nr_exact"] - 1.0) < 0.005, "E9 L=60 physical ratio != 1"
+    for r in e9["J3_d001_small_a2_rel_test"]:
+        assert abs(r["ratio_dP_to_rel_LO"] - 1.0) < 0.002, f"E9 relativistic LO mismatch at L={r['L']}"
+    r_000_30 = [r for r in e9["J3_d000_physical_a2"] if abs(r["L"] - 30.0) < 1e-9][0]
+    assert abs(r_000_30["ratio_dP_to_nr_exact"] - 1.0) < 0.01, "E9 d=000 L=30 ratio != 1"
+    # 16. E17 J=2 off-center check (<1e-4 at m12^2=m23^2=5)
+    assert fad["e17_J2_off_center_check"]["rel_to_Xc2"] < 1e-4, "E17 J=2 relative size too large"
+    # 17. Errata ledger completeness (including published_impact on all 18 entries)
     assert err["count"] == len(err["errata"]) and err["count"] >= 18, "errata ledger incomplete"
-    # 16. Manifest SHA-256 integrity
+    assert all("published_impact" in e and len(e["published_impact"]) > 0 for e in err["errata"]), "errata impact missing"
+    # 18. Manifest SHA-256 integrity
     for rel, expected_sha in man["files"].items():
         fp = os.path.join(root, rel)
         assert os.path.isfile(fp), f"missing manifest file: {rel}"
@@ -90,7 +103,6 @@ def mutate_json(path, fn):
 
 
 def run_tamper_suite():
-    # First confirm untampered repo passes
     validate_repo(REPO)
 
     tests = [
@@ -107,15 +119,16 @@ def run_tamper_suite():
         ("T11_contour_mu_invariance", "data/faddeev_ll_results.json", lambda d: d["convergence"].__setitem__("max_contour_mu_diff_06_10_14", 1e-2)),
         ("T12_shell_vs_unprojected", "data/faddeev_ll_results.json", lambda d: d["convergence"].__setitem__("shell_vs_unprojected_rq_diff", 1e-2)),
         ("T13_LL_cutoff_spread", "data/faddeev_ll_results.json", lambda d: d["LL_sensitivity_max_rel_spread"].__setitem__("cutoff_12_13p5_15", 0.5)),
-        ("T14_dalitz_center_ratio", "data/faddeev_ll_results.json", lambda d: d["dalitz_center_checks"].__setitem__("abs_Xc0_over_Xn0", 2.1)),
-        ("T15_errata_ledger_dropped", "data/errata_ledger.json", lambda d: d["errata"].pop()),
-        ("T16_manifest_sha_tamper", "proof.md", None),
+        ("T14_LL_spurious_root_residual", "data/faddeev_ll_results.json", lambda d: d["LL_results"]["Lam15_Tchi_p4_p4"].__setitem__("res1", 0.011)),
+        ("T15_dalitz_center_ratio", "data/faddeev_ll_results.json", lambda d: d["dalitz_center_checks"].__setitem__("abs_Xc0_over_Xn0", 2.1)),
+        ("T16_E9_factor_of_3_ratio", "data/faddeev_ll_results.json", lambda d: d["appendix_C_E9_checks"]["J3_d001_physical_a2"][-1].__setitem__("ratio_dP_to_nr_exact", 0.333)),
+        ("T17_errata_ledger_dropped", "data/errata_ledger.json", lambda d: d["errata"].pop()),
+        ("T18_manifest_sha_tamper", "proof.md", None),
     ]
 
     rejected = 0
     for name, rel, fn in tests:
         with tempfile.TemporaryDirectory() as td:
-            # Copy required files only (fast!)
             for sub in ["data", "proof.md", "manifest.json"]:
                 src = os.path.join(REPO, sub)
                 dst = os.path.join(td, sub)
@@ -123,7 +136,6 @@ def run_tamper_suite():
                     shutil.copytree(src, dst)
                 elif os.path.isfile(src):
                     shutil.copy2(src, dst)
-            # Only copy additional files referenced by manifest if needed
             with open(os.path.join(REPO, "manifest.json")) as f:
                 man = json.load(f)
             for mf in man["files"]:
